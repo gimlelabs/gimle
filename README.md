@@ -99,9 +99,15 @@ that verifies it. Use the workspace to monitor, pause or resume a study.
 
 Submissions send the saved source to Gimle. Codex can inspect the checkout.
 Mixed research sends the problem, objective, file prefix, team notes, focus,
-shared comparison and verified lemmas to Claude Code. Only use projects and
+shared comparison, research memory and verified lemmas to Claude Code. Only use projects and
 providers you trust. Agent processes inherit non-Gimle environment variables.
 Use a dedicated account for runners and keep unrelated secrets out of it.
+
+When the service enables research memory, the runner requests up to four
+observations per turn. These may be claims, hypotheses, evidence, dead ends,
+references or open questions. Other teams can read shared comparison entries
+in later rounds. Only Glitnir can verify the exact Lean statement. Older
+services continue to receive the original notes and review format.
 
 ## Give your agent the Gimle research skill
 

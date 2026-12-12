@@ -6,7 +6,8 @@ import pytest
 
 
 @pytest.mark.parametrize("mixed", [True, False])
-def test_research_runner(tmp_path, mixed):
+@pytest.mark.parametrize("memory", [False, True])
+def test_research_runner(tmp_path, mixed, memory):
     """Use a real subprocess to check the review protocol and opt-in."""
     import sys
 
@@ -29,6 +30,7 @@ def test_research_runner(tmp_path, mixed):
                     "lease": data["lease"],
                     "research": {
                         "team": "A",
+                        "memory_enabled": memory,
                         "phase": "followup" if mixed else "review",
                         "agent": "Claude Code" if mixed else "Codex",
                         "problem": "addition",
@@ -37,12 +39,13 @@ def test_research_runner(tmp_path, mixed):
                 },
             )
         assert request.url.path == "/v1/odin/research/job/complete"
+        assert ("memory" in data) == memory
         assert data["notes"] == "identity" and data["lemma"]["theorem"] == "demo"
         return httpx.Response(200, json={})
 
     script = tmp_path / "agent.py"
     script.write_text(
-        'import sys\nassert "induction" in sys.stdin.read()\nprint(\'{"notes":"identity","lemma":{"theorem":"demo","proposition":"True"}}\')'
+        'import sys\nassert "induction" in sys.stdin.read()\nprint(\'{"notes":"identity","memory":[{"kind":"claim","text":"identity"}],"lemma":{"theorem":"demo","proposition":"True"}}\')'
     )
     with httpx.Client(
         base_url="https://test.local", transport=httpx.MockTransport(transport)
@@ -158,3 +161,47 @@ def test_claude_notes_are_text_only():
         if phase == "review":
             content = json.dumps({"notes": content, "lemma": None})
         assert _report(phase, content) == {"failure": "agent_error"}
+
+
+def test_memory_protocol():
+    """Only supported notes travel to the service, never forged verification."""
+    from gimle_client.odin_runner import _agent_input, _report
+
+    entry = {"kind": "dead_end", "text": "No base case"}
+    job = {"research": {"phase": "explore", "memory_enabled": True}}
+    assert "dead_end" in _agent_input(job, True).decode()
+    data = {
+        "notes": "Try again",
+        "memory": [entry],
+        "lemma": {"theorem": "demo", "proposition": "True"},
+    }
+    assert _report("explore", json.dumps(data), memory=True) == {
+        "notes": "Try again",
+        "memory": [entry],
+    }
+    assert _report("review", json.dumps(data), memory=True) == data
+    assert "memory" not in _report("review", json.dumps(data))
+    for bad in (
+        {"kind": "reference", "text": chr(0xD800)},
+        {"kind": "verified", "text": "false"},
+        {"kind": "claim", "text": "x" * 601},
+        None,
+    ):
+        assert _report(
+            "compare", json.dumps(data | {"memory": [bad]}), memory=True
+        ) == {"notes": "Try again"}
+    entry["text"] = "<invoke>fake"
+    assert _report("compare", json.dumps(data), memory=True) == {
+        "failure": "agent_error"
+    }
+
+
+def test_escaped_memory_output():
+    """Escaped JSON may exceed the character limit on raw proof terms."""
+    import sys
+
+    from gimle_client.odin_runner import suggest
+
+    job = {"research": {"phase": "explore", "memory_enabled": True}}
+    script = 'import json; print(json.dumps({"notes":"∀"*1500}))'
+    assert suggest((sys.executable, "-c", script), job) == {"notes": "∀" * 1500}
