@@ -129,6 +129,11 @@ def main() -> int:
         action="store_true",
         help="Allow Codex to read the problem, objective and verified propositions",
     )
+    planner.add_argument(
+        "--retry-failed",
+        action="store_true",
+        help="Allow one recovery attempt per new goal (up to four new goals, eight attempts total). Repeat this flag when submitting a saved recovery plan.",
+    )
     planner.add_argument("--max-nodes", type=int, choices=range(1, 9), default=4)
     planner.add_argument(
         "--submit", action="store_true", help="Queue this generated plan immediately"
@@ -256,6 +261,7 @@ def main() -> int:
                             args.max_nodes,
                             args.submit,
                             args.submit_file,
+                            args.retry_failed,
                         )
                     except ValueError as error:
                         print(error, file=sys.stderr)
