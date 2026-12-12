@@ -103,6 +103,24 @@ shared comparison and verified lemmas to Claude Code. Only use projects and
 providers you trust. Agent processes inherit non-Gimle environment variables.
 Use a dedicated account for runners and keep unrelated secrets out of it.
 
+## Give your agent the Gimle research skill
+
+[Read the skill](skills/gimle-research/SKILL.md) or copy the entire
+`skills/gimle-research` folder, including its helper, into your agent's
+skills directory. For Codex, run this from a checkout of this repository
+when you have no existing installation at the destination.
+
+```sh
+mkdir -p ~/.codex/skills
+cp -R skills/gimle-research ~/.codex/skills/
+```
+
+Start a fresh session. Try asking “Use $gimle-research to plan two
+independent approaches to bounding Nat.ofBits. Do not start a run.”
+Planning needs no account. For live work, use a client environment with
+the API URL and CLI key already configured. Keep credentials out of chat.
+The skill is distributed separately from the wheel and the Setup bundle.
+
 ## Development
 
 Run `uv sync --locked`, then `uv run pytest`, `uv run ruff check` and

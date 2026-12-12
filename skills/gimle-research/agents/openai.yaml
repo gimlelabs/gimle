@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gimle Research"
+  short_description: "Research Lean problems and verify proofs with Gimle"
+  default_prompt: "Use $gimle-research to choose a workflow for my Lean problem and explain what evidence would establish the result."
