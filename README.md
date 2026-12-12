@@ -272,6 +272,25 @@ plans the goals. Each new goal gets one attempt and at most one retry
 with the other agent after an eligible failure. An unclaimed paired job
 expires without switching. The eight-attempt limit still applies.
 
+For adaptive selection with v0.1.20, use the same options for preview and submission.
+
+```sh
+gimle odin plan "$STUDY" --codex --proof-order adaptive --max-attempts 4 > plan.json
+gimle odin plan "$STUDY" --submit-file plan.json --proof-order adaptive --max-attempts 4
+```
+
+Odin counts verified goals from paired attempts in the previous round of
+this study. A successful retry counts for the second agent. Reused results
+and solo attempts do not count. The agent with more wins starts each new
+goal. Codex starts on a tie or when there is no history. The preview shows
+the chosen order. If that choice changes before submission, review a new
+preview. Existing graphs keep their original order.
+
+The CLI reserves both attempts for each paired goal, so four attempts
+allow two new goals plus any reused proofs within the node limit.
+The default is eight attempts per graph. This limit excludes planning,
+notebook turns and other graphs. It does not cap time or spending.
+
 Only enable this for material you can share with both providers.
 Codex has read-only project access. Claude Code runs without tools and
 receives the theorem name, goal, prerequisite statements, saved file path

@@ -76,6 +76,34 @@ def validate_graph(
     return {"nodes": result}
 
 
+def _adaptive_order(history: list[dict]) -> str:
+    """Count verified paired goals, crediting a successful retry to the second agent."""
+    wins = {"codex-first": 0, "claude-first": 0}
+    for node in history:
+        order = node.get("proof_order")
+        if (
+            node.get("status") != "verified"
+            or node.get("reuse_run")
+            or order not in wins
+        ):
+            continue
+        if node.get("previous_run"):
+            order = "claude-first" if order == "codex-first" else "codex-first"
+        wins[order] += 1
+    return (
+        "claude-first" if wins["claude-first"] > wins["codex-first"] else "codex-first"
+    )
+
+
+def _check_budget(nodes: list[dict], maximum: int) -> None:
+    """Reserve retries up front and exclude already verified dependencies."""
+    needed = sum(n.get("max_attempts", 1) for n in nodes if not n.get("reuse_run"))
+    if needed > maximum:
+        raise ValueError(
+            f"Plan requires {needed} proof attempts, exceeding the budget of {maximum}."
+        )
+
+
 def plan(
     client: httpx.Client,
     headers: dict[str, str],
@@ -85,15 +113,28 @@ def plan(
     reviewed: Path | None = None,
     retry_failed: bool = False,
     proof_order: str | None = None,
+    max_attempts: int = 8,
 ) -> dict:
     """Preview or dispatch one graph. Repeated calls return the bound graph."""
-    if proof_order is not None and proof_order not in ("codex-first", "claude-first"):
+    if not 1 <= max_attempts <= 8:
+        raise ValueError("Proof attempt budget must be between 1 and 8.")
+    if proof_order is not None and proof_order not in (
+        "codex-first",
+        "claude-first",
+        "adaptive",
+    ):
         raise ValueError("Invalid proof agent order")
     path = f"/v1/odin/research/{study}"
     record = client.get(path, headers=headers).raise_for_status().json()
     if record.get("graph"):
+        _check_budget(record["graph"], max_attempts)
+        allowed = (
+            ("codex-first", "claude-first")
+            if proof_order == "adaptive"
+            else (proof_order,)
+        )
         if proof_order and any(
-            node.get("proof_order") != proof_order
+            node.get("proof_order") not in allowed
             for node in record["graph"]
             if not node.get("reuse_run")
         ):
@@ -106,6 +147,16 @@ def plan(
         raise ValueError(
             "Planning requires a formal objective and a compatible Gimle API."
         )
+    if proof_order == "adaptive":
+        history = []
+        if record.get("previous"):
+            prior = UUID(record["previous"])
+            history = (
+                client.get(f"/v1/odin/research/{prior}", headers=headers)
+                .raise_for_status()
+                .json()["graph"]
+            )
+        proof_order = _adaptive_order(history)
     offers = {entry["proposition"]: entry["run"] for entry in record["reusable"]}
     if reviewed:
         try:
@@ -137,23 +188,26 @@ def plan(
             raise ValueError(
                 "Invalid or outdated preview. Match the preview’s --retry-failed or --proof-order setting or generate a new plan."
             ) from error
+        _check_budget(raw["nodes"], max_attempts)
         return (
             client.post(path + "/graph", headers=headers, json=raw)
             .raise_for_status()
             .json()
         )
-    if (retry_failed or proof_order) and limit > 4:
-        raise ValueError(
-            "Recovery allows up to four new goals. Set --max-nodes to 4 or fewer."
-        )
     if objective in offers:
         data = {"nodes": [{"theorem": "objective", "proposition": objective}]}
     else:
+        slots = max_attempts // (2 if retry_failed or proof_order else 1)
+        if not slots:
+            raise ValueError(
+                "The proof budget must cover two attempts for a new goal with recovery."
+            )
         task = {
             "problem": record["problem"],
             "objective": objective,
             "verified": list(offers),
             "max_nodes": limit,
+            "max_new_goals": min(slots, limit),
         }
         response = odin_runner.suggest(
             odin_runner.codex_command(planning=True), {"planning": task}, codex=True
@@ -168,6 +222,7 @@ def plan(
         )
     except ValueError as error:
         raise ValueError("Invalid proof plan. Nothing was submitted.") from error
+    _check_budget(graph["nodes"], max_attempts)
     if not submit:
         return graph
     return (

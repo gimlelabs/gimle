@@ -136,8 +136,15 @@ def main() -> int:
     )
     planner.add_argument(
         "--proof-order",
-        choices=("codex-first", "claude-first"),
-        help="Allow one retry with the other agent. Claude Code receives the goal, prerequisite statements, optional failure category, file path and saved file through the insertion line. Repeat this option on submission.",
+        choices=("codex-first", "claude-first", "adaptive"),
+        help="Allow one retry with the other agent. Adaptive starts with the previous round’s most successful paired prover (ties favor Codex). Claude Code receives the goal, prerequisite statements, optional failure category, file path and saved file through the insertion line. Repeat this option on submission.",
+    )
+    planner.add_argument(
+        "--max-attempts",
+        type=int,
+        choices=range(1, 9),
+        default=8,
+        help="Limit total proof attempts for this graph, reserving retries up front. Reused proofs are free.",
     )
     planner.add_argument("--max-nodes", type=int, choices=range(1, 9), default=4)
     planner.add_argument(
@@ -273,6 +280,7 @@ def main() -> int:
                             args.submit_file,
                             args.retry_failed,
                             args.proof_order,
+                            args.max_attempts,
                         )
                     except ValueError as error:
                         print(error, file=sys.stderr)

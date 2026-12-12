@@ -38,7 +38,7 @@ def test_reject_invalid_graph(bad):
 
 
 @pytest.mark.parametrize(
-    "mode", ["reuse", "plan", "preview", "retry", "recover", "switch"]
+    "mode", ["reuse", "plan", "preview", "retry", "recover", "switch", "adaptive"]
 )
 def test_plan(monkeypatch, capsys, mode):
     """Exact objectives bypass Codex and retries never replan."""
@@ -51,6 +51,11 @@ def test_plan(monkeypatch, capsys, mode):
         ["gimle", "odin", "plan", study, "--codex"]
         + (["--retry-failed"] if mode == "recover" else [])
         + (["--proof-order", "codex-first"] if mode == "switch" else [])
+        + (
+            ["--proof-order", "adaptive", "--max-attempts", "2"]
+            if mode == "adaptive"
+            else []
+        )
         + ([] if mode == "preview" else ["--submit"]),
     )
     path = "/v1/odin/research/" + study
@@ -89,7 +94,9 @@ def test_plan(monkeypatch, capsys, mode):
     )
 
     def generate(command, job, **kw):
-        assert mode in ("plan", "preview", "recover", "switch")
+        assert mode in ("plan", "preview", "recover", "switch", "adaptive")
+        if mode == "adaptive":
+            assert job["planning"]["max_new_goals"] == 1
         prompt = odin_runner._agent_input(job, True)
         assert b"private notes" not in prompt and b"1 = 1" in prompt
         return {
@@ -110,11 +117,13 @@ def test_plan(monkeypatch, capsys, mode):
     monkeypatch.setattr(odin_runner, "suggest", generate)
     monkeypatch.setattr(odin_runner.shutil, "which", lambda name: "/bin/false")
     assert cli.main() == 0
-    assert len(posted) == int(mode in ("reuse", "plan", "recover", "switch"))
+    assert len(posted) == int(
+        mode in ("reuse", "plan", "recover", "switch", "adaptive")
+    )
     if posted:
         assert posted[0]["nodes"][0]["reuse_run"] == run
         assert "max_attempts" not in posted[0]["nodes"][0]
-        if mode == "switch":
+        if mode in ("switch", "adaptive"):
             assert posted[0]["nodes"][1]["proof_order"] == "codex-first"
         if mode == "recover":
             assert posted[0]["nodes"][1]["max_attempts"] == 2
@@ -352,3 +361,96 @@ def test_unstructured_claude_response():
         (sys.executable, "-c", "print('A direct proof suffices. True.intro')"), job
     )
     assert result == {"failure": "agent_error"}
+
+
+def test_adaptive_preview_and_budget(tmp_path, monkeypatch):
+    """Only verified paired results influence the next round's reviewed order."""
+    study, prior = uuid4(), uuid4()
+    history = [
+        {"status": "verified", "proof_order": "codex-first", "previous_run": "first"},
+        {"status": "interrupted", "proof_order": "codex-first"},
+        {"status": "verified", "reuse_run": "other"},
+        {"status": "verified"},
+    ]
+    posts = []
+
+    def handler(request):
+        if request.method == "POST":
+            posts.append(json.loads(request.content))
+            return httpx.Response(202, json={"graph": posts[-1]["nodes"]})
+        if request.url.path.endswith(str(prior)):
+            return httpx.Response(200, json={"id": str(prior), "graph": history})
+        assert request.url.path.endswith(str(study))
+        return httpx.Response(
+            200,
+            json={
+                "previous": str(prior),
+                "plan": {"objective": "True"},
+                "problem": "Test",
+                "reusable": [],
+            },
+        )
+
+    def suggest(command, job, **kwargs):
+        return {
+            "proof": json.dumps({"nodes": [{"theorem": "goal", "proposition": "True"}]})
+        }
+
+    monkeypatch.setattr(odin_runner.shutil, "which", lambda name: "/bin/false")
+    monkeypatch.setattr(odin_runner, "suggest", suggest)
+    with httpx.Client(
+        base_url="https://example.org", transport=httpx.MockTransport(handler)
+    ) as client:
+        preview = planning.plan(
+            client, {}, study, 4, False, proof_order="adaptive", max_attempts=2
+        )
+        assert preview["nodes"][0]["proof_order"] == "claude-first"
+        saved = tmp_path / "plan.json"
+        saved.write_text(json.dumps(preview))
+        with pytest.raises(ValueError, match="budget"):
+            planning.plan(
+                client,
+                {},
+                study,
+                4,
+                True,
+                saved,
+                proof_order="adaptive",
+                max_attempts=1,
+            )
+        history.append({"status": "verified", "proof_order": "codex-first"})
+        with pytest.raises(ValueError, match="outdated"):
+            planning.plan(client, {}, study, 4, True, saved, proof_order="adaptive")
+        assert not posts
+        history.pop()
+        planning.plan(
+            client, {}, study, 4, True, saved, proof_order="adaptive", max_attempts=2
+        )
+        assert posts == [preview]
+
+
+def test_impossible_budget_and_bound_order(monkeypatch):
+    """Reject impossible paired plans before calling Codex or queuing work."""
+    record = {"plan": {"objective": "True"}, "reusable": []}
+
+    def handler(request):
+        assert request.method == "GET"
+        return httpx.Response(200, json=record)
+
+    monkeypatch.setattr(
+        odin_runner, "suggest", lambda *a, **kw: pytest.fail("unexpected planner call")
+    )
+    with httpx.Client(
+        base_url="https://example.org", transport=httpx.MockTransport(handler)
+    ) as client:
+        with pytest.raises(ValueError, match="budget"):
+            planning.plan(
+                client, {}, uuid4(), 4, True, proof_order="adaptive", max_attempts=1
+            )
+        record["reusable"] = [{"run": str(uuid4()), "proposition": "True"}]
+        assert planning.plan(
+            client, {}, uuid4(), 4, False, proof_order="adaptive", max_attempts=1
+        )["nodes"][0]["reuse_run"]
+        record["graph"] = [{"status": "running"}]
+        with pytest.raises(ValueError, match="different proof order"):
+            planning.plan(client, {}, uuid4(), 4, True, proof_order="adaptive")
