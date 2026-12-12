@@ -74,6 +74,19 @@ team and 1–20 rounds. The upper bound per round is one comparison plus
 usage before starting. A single runner processes assignments sequentially.
 Use separate runner keys for concurrent teams.
 
+Enable **Retry interrupted research turns once** when starting a problem,
+or add `--retry-turns` to `gimle odin research` with CLI v0.1.19 or later.
+Recovery is off by default. It applies to each round, including its final
+comparison. A reported failure, revoked runner key or expired seven-minute
+lease lets a compatible runner restart the turn with the same agent and
+saved team notes. Unsaved work is lost. No retry starts after the two-hour
+queue deadline. Completed turns and their Prover runs stay intact.
+
+Each turn gets at most one retry. This raises the default round limit from
+7 to 12 sessions, and the largest configuration from 37 to 66. Optional
+proof graph attempts have a separate budget. If both attempts fail, the
+other turns can continue. A failed comparison stops automatic rounds.
+
 Odin Prover can run another trusted executable with `--agent NAME=/absolute/path`.
 It receives JSON on stdin containing the theorem, proposition and optional project
 file and insertion line. Write only a Lean proof term to stdout. Exit with

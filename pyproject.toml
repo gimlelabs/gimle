@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gimle-worker"
-version = "0.1.18"
+version = "0.1.19"
 description = "Gimle CLI, Odin agent runner and Glitnir verification worker"
 readme = "README.md"
 license = "MIT"

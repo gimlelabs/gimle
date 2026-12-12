@@ -162,6 +162,11 @@ def main() -> int:
     research.add_argument("--teams", type=int, default=2, choices=range(2, 5))
     research.add_argument("--exchanges", type=int, default=0, choices=range(5))
     research.add_argument("--lemmas", type=int, default=1, choices=[1, 2])
+    research.add_argument(
+        "--retry-turns",
+        action="store_true",
+        help="Retry each interrupted research turn and comparison once with the same agent. May add up to 29 sessions per round.",
+    )
     research.add_argument("--rounds", type=int, default=1, choices=range(1, 21))
     research.add_argument(
         "--mixed",
@@ -305,6 +310,7 @@ def main() -> int:
                             "teams": args.teams,
                             "exchanges": args.exchanges,
                             "lemmas": args.lemmas,
+                            "retry_turns": args.retry_turns,
                             "rounds": args.rounds,
                             "mixed": args.mixed,
                         },
@@ -333,6 +339,15 @@ def main() -> int:
                         },
                     )
                 result = response.raise_for_status().json()
+                if (
+                    args.operation == "research"
+                    and args.retry_turns
+                    and result.get("retry_turns") is not True
+                ):
+                    print(
+                        "Warning: study submitted, but the server did not confirm turn recovery. Check the study in Odin before submitting again.",
+                        file=sys.stderr,
+                    )
             else:
                 headers = {"Authorization": "Bearer " + key}
                 if args.operation != "get":
