@@ -109,6 +109,44 @@ references or open questions. Other teams can read shared comparison entries
 in later rounds. Only Glitnir can verify the exact Lean statement. Older
 services continue to receive the original notes and review format.
 
+## Reuse verified lemmas in a Lake project
+
+Find the Glitnir check IDs under `attempts[].check_id` in
+`gimle odin get RUN_ID`. Choose successful candidates with different
+theorem names. Use a trusted project with the pinned Lean toolchain, a
+saved Lake manifest and, for project candidates, the same saved source.
+Choose an insertion point after imports, before local declarations.
+
+```sh
+gimle odin library "$CHECK_A" "$CHECK_B" --project-root .
+```
+
+This writes a versioned directory with one Lean module per check, an
+`All.lean` import list and `receipts.json` with the original evidence.
+Review every source file before building. The receipt covers the named
+candidate in the worker's environment. Other code in a declaration block
+can run during elaboration. Export alone does not run Lean.
+
+1. Add the returned `lakefile_toml` stanza to your `lakefile.toml`, or register
+   the same library name in `lakefile.lean`.
+2. Paste the returned `import` line at the top of `Result.lean` and write
+   a proof using the exported lemmas.
+3. With Glitnir installed alongside the CLI, run the following in the trusted checkout.
+
+```sh
+gimle odin library "$CHECK_A" "$CHECK_B" --project-root . --recheck Result.lean
+```
+
+This builds the library with Lake and checks each module and the named
+consumer with Glitnir. Run it again for each consumer after local dependencies
+change. The manifest alone cannot detect edits inside a path dependency.
+Changed source, manifest or toolchain may require fresh checks and a new
+import. The CLI refuses to overwrite an edited version. It does not update
+existing imports automatically.
+
+With the pinned toolchain available, run `GIMLE_TEST_LAKE=1 uv run pytest`
+to include the dependency breakage and recovery test.
+
 ## Give your agent the Gimle research skill
 
 [Read the skill](skills/gimle-research/SKILL.md) or copy the entire

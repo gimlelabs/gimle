@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import httpx
 
+from .library import export_library
 from .protocol import TOOLCHAIN, manifest_digest, prepared_project
 
 
@@ -154,6 +155,26 @@ def main() -> int:
         help="Override the timeout for each selected agent.",
     )
     odin.add_parser("get").add_argument("job", type=UUID)
+    library = odin.add_parser(
+        "library", help="Export checked Glitnir candidate IDs as Lean modules"
+    )
+    library.add_argument(
+        "checks",
+        nargs="+",
+        type=UUID,
+        help="1–64 distinct Glitnir candidate IDs from attempts[].check_id",
+    )
+    library.add_argument(
+        "--project-root",
+        required=True,
+        type=Path,
+        help="Matching prepared Lake checkout",
+    )
+    library.add_argument(
+        "--recheck",
+        metavar="FILE",
+        help="Run Lake and Glitnir on the reviewed library and a project-relative consumer. Use trusted Lean code only.",
+    )
     args = parser.parse_args()
     if args.command == "doctor":
         return doctor()
@@ -201,6 +222,20 @@ def main() -> int:
                 result = whoami(client, key)
             elif args.command == "odin":
                 headers = {"Authorization": "Bearer " + key}
+                if args.operation == "library":
+                    try:
+                        result = export_library(
+                            client,
+                            key,
+                            args.project_root,
+                            args.checks,
+                            recheck=args.recheck,
+                        )
+                    except ValueError as error:
+                        print(error, file=sys.stderr)
+                        return 1
+                    print(json.dumps(result))
+                    return 0
                 if args.operation == "get":
                     response = client.get(f"/v1/odin/runs/{args.job}", headers=headers)
                 elif args.operation == "research":
