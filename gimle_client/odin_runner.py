@@ -210,7 +210,15 @@ def _parse_report(phase: str, output: str, *, memory: bool = False) -> dict:
     review = phase in ("review", "followup")
     if review or memory:
         try:
-            result = json.loads(output)
+            payload = output.strip()
+            opening, _, body = payload.partition("\n")
+            if (
+                memory
+                and opening.lower() in ("```", "```json")
+                and body.endswith("\n```")
+            ):
+                payload = body.removesuffix("\n```")
+            result = json.loads(payload)
         except (ValueError, RecursionError):
             result = None
         if (
