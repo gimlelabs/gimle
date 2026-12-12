@@ -56,7 +56,7 @@ def _agent_input(job: dict, codex: bool) -> bytes:
             'Return only {"nodes":[{"theorem":"name","proposition":"True","depends_on":[]}]}. '
             "Use unique simple ASCII identifiers starting with a letter. Use closed single-line "
             "propositions, exact verified propositions as leaves when useful, and at most max_nodes "
-            "nodes. Dependencies only control scheduling, names are not in Lean scope. "
+            "nodes. Use dependencies as hypotheses in downstream proofs. Do not reference their names in propositions. "
             "All nodes must lead to the single final objective copied exactly. No cycles.\n"
             + json.dumps(job["planning"], ensure_ascii=False)
         ).encode()
@@ -75,7 +75,11 @@ def _agent_input(job: dict, codex: bool) -> bytes:
         }[phase]
         if task["phase"] == "followup":
             instruction += " Propose a different lemma taking account of the previous review and its verification result."
-        if "objective" in task:
+        if task.get("objective_verified") and phase == "review":
+            instruction = 'The objective is already verified. Record evidence or remaining questions only. Return JSON with "notes" and null "lemma".'
+        elif task.get("objective_verified"):
+            instruction += " The objective is already verified. Record findings without proposing further proofs."
+        elif "objective" in task:
             instruction += " The formal goal is objective. When ready, propose it verbatim as the proposition."
         if job.get("context"):
             context = job["context"]
