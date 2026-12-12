@@ -109,7 +109,8 @@ def test_research_project_cli(tmp_path, monkeypatch):
     assert cli.main() == 0
 
 
-def test_claude_research_flags(monkeypatch):
+@pytest.mark.parametrize("proofs", [True, False])
+def test_claude_research_flags(monkeypatch, proofs):
     """The Claude research command disables tools, customizations and history."""
     import sys
 
@@ -118,13 +119,20 @@ def test_claude_research_flags(monkeypatch):
     monkeypatch.setattr(
         sys,
         "argv",
-        ["gimle-odin", "--once", "--codex", "--research", "--claude-research"],
+        ["gimle-odin", "--once", "--codex"]
+        + (["--claude-proofs"] if proofs else ["--research", "--claude-research"]),
     )
     monkeypatch.setenv("GIMLE_ODIN_KEY", "test")
     monkeypatch.setenv("GIMLE_API_URL", "https://test.local")
     monkeypatch.setattr(odin_runner.shutil, "which", lambda name: "/bin/" + name)
 
     def inspect(client, agents, *, claude_command, **kwargs):
+        if proofs:
+            assert claude_command is None and not kwargs["research"]
+            claude_command = kwargs["claude_proofs"]
+            assert "--json-schema" in claude_command and "json" in claude_command
+        else:
+            assert kwargs["claude_proofs"] is None
         assert claude_command[0] == "/bin/claude"
         assert {
             "--safe-mode",

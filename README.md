@@ -236,6 +236,36 @@ first attempt in the study. A changed project or unavailable checker needs
 attention before trying again. Repeating the command cannot change a plan
 already submitted.
 
+### Switch proof agents after a failure
+
+With a compatible server and Gimle v0.1.18 or newer, sign in to both Codex
+and Claude Code, then start a runner in a separate terminal. Add the same
+`--project NAME=ROOT` as your Glitnir worker for a Lake study.
+
+```sh
+gimle-odin --codex --claude-proofs --prompt-key
+```
+
+Choose the first prover when previewing the plan. Review the saved file,
+then repeat the same order when submitting it.
+
+```sh
+gimle odin plan "$STUDY" --codex --proof-order codex-first > plan.json
+gimle odin plan "$STUDY" --submit-file plan.json --proof-order codex-first
+```
+
+Use `claude-first` in both commands to reverse the order. Codex still
+plans the goals. Each new goal gets one attempt and at most one retry
+with the other agent after an eligible failure. An unclaimed paired job
+expires without switching. The eight-attempt limit still applies.
+
+Only enable this for material you can share with both providers.
+Codex has read-only project access. Claude Code runs without tools and
+receives the theorem name, goal, prerequisite statements, saved file path
+and contents through the insertion line, plus a failure category on retry.
+The proof flag leaves the ordinary runner roster unchanged. Access to
+team notebooks requires separate research flags.
+
 ### Reuse verified goals
 
 Reuse links an earlier Glitnir result in this study with the same saved context.
