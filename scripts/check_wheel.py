@@ -22,7 +22,15 @@ def main() -> None:
         raise SystemExit(f"Expected exactly {wheel}")
     expected = {
         f"gimle_client/{name}.py"
-        for name in ("__init__", "cli", "library", "worker", "odin_runner", "protocol")
+        for name in (
+            "__init__",
+            "cli",
+            "library",
+            "worker",
+            "odin_runner",
+            "planning",
+            "protocol",
+        )
     }
     expected.update(
         f"{prefix}.dist-info/{name}"

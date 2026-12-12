@@ -197,3 +197,25 @@ Run `uv sync --locked`, then `uv run pytest`, `uv run ruff check` and
 ## License
 
 The Gimle client is available under the [MIT License](LICENSE).
+
+### Plan an Odin Research round
+
+For an open round with a formal objective, preview a plan before comparison starts.
+This requires a Gimle API with verified reuse support.
+
+```sh
+gimle odin plan "$STUDY" --codex > plan.json
+cat plan.json
+gimle odin plan "$STUDY" --submit-file plan.json
+```
+
+For unattended planning, use `gimle odin plan "$STUDY" --codex --submit`.
+This generates a fresh plan. Both paths return the existing graph on retry.
+Use the same `--max-nodes` for preview and submission (default 4, maximum 8).
+An exact verified objective skips Codex. Otherwise the signed-in Codex CLI
+receives the problem, objective, eligible verified propositions and node limit.
+Each new goal gets one Codex attempt in addition to the research team budget.
+
+Reuse links an earlier Glitnir result in this study with the same saved context.
+It does not replay changed local imports or put theorem names in scope.
+Every new dependent goal still needs an independent proof and Glitnir check.

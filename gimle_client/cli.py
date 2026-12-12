@@ -116,6 +116,23 @@ def main() -> int:
             submit.add_argument("--theorem", required=True)
     checks.add_parser("get").add_argument("job", type=UUID)
     odin = commands.add_parser("odin").add_subparsers(dest="operation", required=True)
+    planner = odin.add_parser("plan", help="Plan a study with local Codex")
+    planner.add_argument("study", type=UUID)
+    source = planner.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--submit-file",
+        type=Path,
+        help="Submit an exact saved preview without invoking Codex",
+    )
+    source.add_argument(
+        "--codex",
+        action="store_true",
+        help="Allow Codex to read the problem, objective and verified propositions",
+    )
+    planner.add_argument("--max-nodes", type=int, choices=range(1, 9), default=4)
+    planner.add_argument(
+        "--submit", action="store_true", help="Queue this generated plan immediately"
+    )
     lemma = odin.add_parser(
         "submit", help="Submit a lemma from a prepared Lake checkout"
     )
@@ -228,6 +245,23 @@ def main() -> int:
                 result = whoami(client, key)
             elif args.command == "odin":
                 headers = {"Authorization": "Bearer " + key}
+                if args.operation == "plan":
+                    from .planning import plan
+
+                    try:
+                        result = plan(
+                            client,
+                            headers,
+                            args.study,
+                            args.max_nodes,
+                            args.submit,
+                            args.submit_file,
+                        )
+                    except ValueError as error:
+                        print(error, file=sys.stderr)
+                        return 1
+                    print(json.dumps(result))
+                    return 0
                 if args.operation == "library":
                     try:
                         result = export_library(
