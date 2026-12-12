@@ -59,7 +59,8 @@ def test_research_runner(tmp_path, mixed, memory):
         )
 
 
-def test_research_project_cli(tmp_path, monkeypatch):
+@pytest.mark.parametrize("acknowledged", [False, True])
+def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged):
     """Submit the saved project to Research with the same binding as Prover."""
     import sys
 
@@ -78,7 +79,11 @@ def test_research_project_cli(tmp_path, monkeypatch):
         assert payload["context"]["project"]["path"] == "Proof.lean"
         assert payload["context"]["source"] == "import Batteries\n"
         assert payload["teams"] == 3 and payload["mixed"] is False
-        return httpx.Response(202, json={"id": "ok"})
+        assert payload["retry_turns"] is True
+        return httpx.Response(
+            202,
+            json={"id": "ok", "retry_turns": True} if acknowledged else {"id": "ok"},
+        )
 
     client = httpx.Client(
         base_url="https://test.local", transport=httpx.MockTransport(submit)
@@ -104,9 +109,13 @@ def test_research_project_cli(tmp_path, monkeypatch):
             "Parity",
             "--teams",
             "3",
+            "--retry-turns",
         ],
     )
     assert cli.main() == 0
+    assert ("did not confirm turn recovery" in capsys.readouterr().err) == (
+        not acknowledged
+    )
 
 
 @pytest.mark.parametrize("proofs", [True, False])
