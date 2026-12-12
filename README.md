@@ -218,4 +218,7 @@ Each new goal gets one Codex attempt in addition to the research team budget.
 
 Reuse links an earlier Glitnir result in this study with the same saved context.
 It does not replay changed local imports or put theorem names in scope.
-Every new dependent goal still needs an independent proof and Glitnir check.
+On servers supporting composition, Prover receives the prerequisite statements as
+hypotheses in dependency order. Gimle applies its answer to the checked terms.
+Glitnir checks the resulting proof against the original goal. Older servers
+only gate scheduling. The graph does not modify the source checkout.

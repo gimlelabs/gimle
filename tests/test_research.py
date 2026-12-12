@@ -226,3 +226,20 @@ def test_wrapped_research_memory(opening):
     assert _report("review", f"{opening}\n{json.dumps(data)}\n```", memory=True) == {
         "failure": "agent_error"
     }
+
+
+@pytest.mark.parametrize("phase", ["review", "followup", "explore", "compare"])
+def test_solved_review_is_notes_only(phase):
+    """No proposal instruction should compete with the stop signal."""
+    from gimle_client.odin_runner import _agent_input
+
+    task = {
+        "phase": phase,
+        "objective": "True",
+        "objective_verified": True,
+        "memory_enabled": True,
+    }
+    prompt = _agent_input({"research": task}, True).decode()
+    assert "already verified" in prompt
+    assert "propose it verbatim" not in prompt
+    assert "propose one relevant" not in prompt
