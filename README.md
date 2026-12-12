@@ -107,3 +107,7 @@ Use a dedicated account for runners and keep unrelated secrets out of it.
 
 Run `uv sync --locked`, then `uv run pytest`, `uv run ruff check` and
 `uv run ruff format --check`. See [the release procedure](RELEASING.md).
+
+## License
+
+The Gimle client is available under the [MIT License](LICENSE).

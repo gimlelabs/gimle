@@ -26,11 +26,22 @@ def main() -> None:
     }
     expected.update(
         f"{prefix}.dist-info/{name}"
-        for name in ("METADATA", "WHEEL", "entry_points.txt", "RECORD")
+        for name in (
+            "METADATA",
+            "WHEEL",
+            "entry_points.txt",
+            "RECORD",
+            "licenses/LICENSE",
+        )
     )
     with ZipFile(wheel) as archive:
         if sorted(archive.namelist()) != sorted(expected):
             raise SystemExit("Unexpected wheel contents")
+        if (
+            archive.read(f"{prefix}.dist-info/licenses/LICENSE")
+            != Path("LICENSE").read_bytes()
+        ):
+            raise SystemExit("Packaged license differs from repository license")
     digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
     wheel.with_name("SHA256SUMS").write_text(f"{digest}  {wheel.name}\n")
 
