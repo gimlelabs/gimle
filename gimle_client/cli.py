@@ -170,7 +170,13 @@ def main() -> int:
         type=Path,
         help="Matching prepared Lake checkout",
     )
-    library.add_argument(
+    replay = library.add_mutually_exclusive_group()
+    replay.add_argument(
+        "--recheck-dependents",
+        action="store_true",
+        help="Discover and recheck all local Lean files importing this library directly or indirectly. Use trusted projects only.",
+    )
+    replay.add_argument(
         "--recheck",
         metavar="FILE",
         help="Run Lake and Glitnir on the reviewed library and a project-relative consumer. Use trusted Lean code only.",
@@ -230,6 +236,7 @@ def main() -> int:
                             args.project_root,
                             args.checks,
                             recheck=args.recheck,
+                            recheck_dependents=args.recheck_dependents,
                         )
                     except ValueError as error:
                         print(error, file=sys.stderr)

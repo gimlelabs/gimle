@@ -2,6 +2,8 @@
 
 import json
 import subprocess
+from collections import defaultdict
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
@@ -99,8 +101,11 @@ def export_library(
     checks: list[UUID],
     *,
     recheck: str | None = None,
+    recheck_dependents: bool = False,
 ) -> dict:
     """Write a content-addressed import tree. Only run reviewed files on explicit request."""
+    if recheck is not None and recheck_dependents:
+        raise ValueError("Choose one recheck mode.")
     if not 1 <= len(checks) <= 64 or len(set(checks)) != len(checks):
         raise ValueError("Provide 1–64 distinct Glitnir check IDs.")
     root = root.resolve(strict=True)
@@ -162,7 +167,7 @@ def export_library(
             raise ValueError(
                 "Library contents changed. Inspect the existing directory before retrying."
             )
-    elif recheck:
+    elif recheck is not None or recheck_dependents:
         raise ValueError("Export and review this version before rechecking it.")
     else:
         with TemporaryDirectory(dir=root) as temp:
@@ -180,25 +185,137 @@ def export_library(
         "theorems": list(entries),
     }
 
-    if recheck:
-        result["local_receipts"] = _recheck(root, manifest, name, entries, recheck)
-        result["verification"] = "local files checked"
+    if recheck_dependents:
+        graph = _source_imports(root)
+        consumers = _dependents(graph, name, entries)
+        build = ["./" + path + ":deps" for path in consumers]
+        result["dependents"] = consumers
+    elif recheck is not None:
+        consumers = [recheck]
+        build = []
+    else:
+        return result
+    result["local_receipts"] = _recheck(root, manifest, name, entries, consumers, build)
+    result["verification"] = "local files checked"
     return result
 
 
+def _source_imports(root: Path) -> dict[str, set[str]]:
+    """Ask the pinned Lean frontend to resolve imports using Lake's source path."""
+    env = _checker_env()
+    current = "Lake source path"
+    graph = {}
+    try:
+        env["LEAN_SRC_PATH"] = subprocess.run(
+            ["lake", "env", "printenv", "LEAN_SRC_PATH"],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        ).stdout.strip()
+        for folder, dirs, files in root.walk(on_error=_raise_walk_error):
+            if folder != root and {"lakefile.toml", "lakefile.lean"}.intersection(
+                files
+            ):
+                dirs.clear()
+                continue
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for filename in sorted(files):
+                path = folder / filename
+                if (
+                    filename.startswith(".")
+                    or path.suffix != ".lean"
+                    or path == root / "lakefile.lean"
+                ):
+                    continue
+                current = path.relative_to(root).as_posix()
+                validate_project_path(current)
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError(f"Expected a regular Lean file: {current}")
+                output = subprocess.run(
+                    ["lean", "--src-deps", str(path)],
+                    cwd=root,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=60,
+                ).stdout
+                dependencies = {
+                    (root / line).resolve() for line in output.splitlines() if line
+                }
+                graph[current] = {
+                    dep.relative_to(root).as_posix()
+                    for dep in dependencies
+                    if dep.is_relative_to(root)
+                }
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        raise ValueError(
+            f"Could not resolve imports for {current}. Check Lake and the project imports."
+        ) from error
+    return graph
+
+
+def _raise_walk_error(error: OSError) -> None:
+    """Never claim complete discovery after an unreadable directory."""
+    raise error
+
+
+def _dependents(graph: dict[str, set[str]], name: str, entries: dict) -> list[str]:
+    """Find all consumers of this reviewed version, dependencies first."""
+    seeds = {f"{name}/All.lean"} | {
+        f"{name}/{item['module']}.lean" for item in entries.values()
+    }
+    reverse = defaultdict(set)
+    for path, imports in graph.items():
+        for dependency in imports:
+            reverse[dependency].add(path)
+    affected = set(seeds)
+    pending = list(seeds)
+    while pending:
+        for path in reverse[pending.pop()] - affected:
+            affected.add(path)
+            pending.append(path)
+    affected -= seeds
+    if not affected:
+        raise ValueError(
+            "No dependent Lean files found for this library version. Check the imports."
+        )
+    order = TopologicalSorter()
+    for path in sorted(affected):
+        order.add(path, *sorted(graph[path] & affected))
+    try:
+        return list(order.static_order())
+    except CycleError as error:
+        raise ValueError(
+            f"Import cycle among dependent files: {error.args[1]}"
+        ) from error
+
+
 def _recheck(
-    root: Path, manifest: str, name: str, entries: dict, consumer: str
+    root: Path,
+    manifest: str,
+    name: str,
+    entries: dict,
+    consumers: list[str],
+    build: list[str],
 ) -> dict:
     """Rebuild the reviewed import tree and replay each leaf and consumer."""
-    path = validate_project_path(consumer)
-    if (
-        not (root / path).resolve(strict=True).is_relative_to(root)
-        or path.parts[0] == name
-    ):
-        raise ValueError("Choose a separate project-relative consumer file.")
+    snapshots = {}
+    for consumer in consumers:
+        path = root / validate_project_path(consumer)
+        if (
+            path.resolve(strict=True) != path
+            or path.is_relative_to(root / name)
+            or not path.is_file()
+        ):
+            raise ValueError("Choose a separate project-relative consumer file.")
+        snapshots[consumer] = path.read_bytes()
     try:
         subprocess.run(
-            ["lake", "build", name + ".All"],
+            ["lake", "build", name + ".All", *build],
             cwd=root,
             env=_checker_env(),
             stdout=subprocess.DEVNULL,
@@ -207,17 +324,23 @@ def _recheck(
         )
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         raise ValueError(
-            "Lake build failed. Register the library and check its imports."
+            "Lake build failed. Register the library and dependent modules and check their imports."
         ) from None
     targets = {
         f"{name}/{item['module']}.lean": theorem for theorem, item in entries.items()
     }
-    targets[consumer] = None
+    targets.update(dict.fromkeys(consumers))
     receipts = {}
     for filename, theorem in targets.items():
         project = {"name": "local", "path": filename, "manifest_sha256": manifest}
         check = {"mode": "file", "project": project}
-        source = (root / filename).read_text(encoding="utf-8")
+        path = root / filename
+        if path.resolve(strict=True) != path or not path.is_file():
+            raise ValueError(f"Source path changed during build: {filename}")
+        content = path.read_bytes()
+        if filename in snapshots and content != snapshots[filename]:
+            raise ValueError(f"Source changed during build: {filename}")
+        source = content.decode("utf-8")
         if theorem and digest(source) != entries[theorem]["module_sha256"]:
             raise ValueError("Library changed during build.")
         binding = digest(json.dumps(check, separators=(",", ":"), ensure_ascii=False))
