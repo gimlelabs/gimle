@@ -205,3 +205,24 @@ def test_escaped_memory_output():
     job = {"research": {"phase": "explore", "memory_enabled": True}}
     script = 'import json; print(json.dumps({"notes":"∀"*1500}))'
     assert suggest((sys.executable, "-c", script), job) == {"notes": "∀" * 1500}
+
+
+@pytest.mark.parametrize("opening", ["```json", "```", "```JSON"])
+def test_wrapped_research_memory(opening):
+    """Preserve structured agent reports enclosed in a single Markdown block."""
+    from gimle_client.odin_runner import _report
+
+    data = {"notes": "Check parity", "memory": [{"kind": "question", "text": "Odd?"}]}
+    block = f"{opening}\n{json.dumps(data)}\n```"
+    assert _report("explore", block, memory=True) == data
+    for malformed in (
+        block[:-3],
+        block + "\nextra",
+        "intro\n" + block,
+        block + "\n" + block,
+    ):
+        assert "memory" not in _report("explore", malformed, memory=True)
+    data["memory"][0]["text"] = "<invoke>fake"
+    assert _report("review", f"{opening}\n{json.dumps(data)}\n```", memory=True) == {
+        "failure": "agent_error"
+    }
