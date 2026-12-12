@@ -37,7 +37,7 @@ def test_reject_invalid_graph(bad):
         )
 
 
-@pytest.mark.parametrize("mode", ["reuse", "plan", "preview", "retry"])
+@pytest.mark.parametrize("mode", ["reuse", "plan", "preview", "retry", "recover"])
 def test_plan(monkeypatch, capsys, mode):
     """Exact objectives bypass Codex and retries never replan."""
     study, run = str(uuid4()), str(uuid4())
@@ -47,6 +47,7 @@ def test_plan(monkeypatch, capsys, mode):
         sys,
         "argv",
         ["gimle", "odin", "plan", study, "--codex"]
+        + (["--retry-failed"] if mode == "recover" else [])
         + ([] if mode == "preview" else ["--submit"]),
     )
     path = "/v1/odin/research/" + study
@@ -85,7 +86,7 @@ def test_plan(monkeypatch, capsys, mode):
     )
 
     def generate(command, job, **kw):
-        assert mode in ("plan", "preview")
+        assert mode in ("plan", "preview", "recover")
         prompt = odin_runner._agent_input(job, True)
         assert b"private notes" not in prompt and b"1 = 1" in prompt
         return {
@@ -106,9 +107,12 @@ def test_plan(monkeypatch, capsys, mode):
     monkeypatch.setattr(odin_runner, "suggest", generate)
     monkeypatch.setattr(odin_runner.shutil, "which", lambda name: "/bin/false")
     assert cli.main() == 0
-    assert len(posted) == int(mode in ("reuse", "plan"))
+    assert len(posted) == int(mode in ("reuse", "plan", "recover"))
     if posted:
         assert posted[0]["nodes"][0]["reuse_run"] == run
+        assert "max_attempts" not in posted[0]["nodes"][0]
+        if mode == "recover":
+            assert posted[0]["nodes"][1]["max_attempts"] == 2
     assert run in capsys.readouterr().out
 
 
@@ -152,3 +156,67 @@ def test_long_planner_output():
         (sys.executable, "-c", "print('x'*9000)"), {"planning": {}}
     )
     assert len(result["proof"]) == 9000
+
+
+def test_recovery_prompt():
+    """Only the repair prompt carries the diagnostic as data."""
+    job = {
+        "theorem": "fact",
+        "proposition": "True",
+        "recovery": {
+            "reason": "rejected",
+            "message": "type mismatch",
+            "previous_run": "private-id",
+        },
+    }
+    text = odin_runner._agent_input(job, True).decode()
+    assert "private-id" not in text
+    assert "type mismatch" in text and "different" in text
+    assert "type mismatch" not in odin_runner._agent_input(job, False).decode()
+
+
+def test_recovery_requires_matching_preview(tmp_path):
+    """The owner explicitly confirms the extra budget on submission."""
+    data = {
+        "nodes": [
+            {
+                "theorem": "ok",
+                "proposition": "True",
+                "depends_on": [],
+                "max_attempts": 2,
+            }
+        ]
+    }
+    source = tmp_path / "plan.json"
+    source.write_text(json.dumps(data))
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(
+                200, json={"plan": {"objective": "True"}, "reusable": []}
+            )
+        assert json.loads(request.content) == data
+        return httpx.Response(202, json=data)
+
+    with httpx.Client(
+        base_url="https://example.org", transport=httpx.MockTransport(handler)
+    ) as client:
+        with pytest.raises(ValueError, match="--retry-failed"):
+            planning.plan(client, {}, uuid4(), 4, True, source)
+        assert planning.plan(client, {}, uuid4(), 4, True, source, True) == data
+
+
+@pytest.mark.parametrize("builtin", [True, False])
+def test_recovery_offer(builtin):
+    """An arbitrary adapter named Codex cannot claim a recovery job."""
+
+    def handler(request):
+        assert request.headers.get("X-Gimle-Recovery") == ("1" if builtin else None)
+        return httpx.Response(200, content=b"null")
+
+    with httpx.Client(
+        base_url="https://example.org", transport=httpx.MockTransport(handler)
+    ) as client:
+        assert not odin_runner.run_once(
+            client, {"Codex": ("unused",)}, use_codex=builtin
+        )

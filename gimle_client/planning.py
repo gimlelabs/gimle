@@ -30,7 +30,11 @@ class Proposal(BaseModel):
 
 
 def validate_graph(
-    data: dict, objective: str, limit: int, offers: dict[str, str]
+    data: dict,
+    objective: str,
+    limit: int,
+    offers: dict[str, str],
+    retry_failed: bool = False,
 ) -> dict:
     """Require one sink matching the objective and bind exact verified leaves."""
     nodes = Proposal.model_validate(data).nodes
@@ -61,7 +65,11 @@ def validate_graph(
             if node.depends_on:
                 raise ValueError("A verified goal must be a leaf")
             goal["reuse_run"] = str(UUID(offers[node.proposition]))
+        elif retry_failed:
+            goal["max_attempts"] = 2
         result.append(goal)
+    if sum(g.get("max_attempts", 1) for g in result if "reuse_run" not in g) > 8:
+        raise ValueError("Too many proof attempts")
     return {"nodes": result}
 
 
@@ -72,6 +80,7 @@ def plan(
     limit: int,
     submit: bool,
     reviewed: Path | None = None,
+    retry_failed: bool = False,
 ) -> dict:
     """Preview or dispatch one graph. Repeated calls return the bound graph."""
     path = f"/v1/odin/research/{study}"
@@ -89,11 +98,15 @@ def plan(
             raw = json.loads(reviewed.read_text(encoding="utf-8"))
             data = {
                 "nodes": [
-                    {k: v for k, v in item.items() if k != "reuse_run"}
+                    {
+                        k: v
+                        for k, v in item.items()
+                        if k not in {"reuse_run", "max_attempts"}
+                    }
                     for item in raw["nodes"]
                 ]
             }
-            if validate_graph(data, objective, limit, offers) != raw:
+            if validate_graph(data, objective, limit, offers, retry_failed) != raw:
                 raise ValueError
         except (
             AttributeError,
@@ -103,12 +116,16 @@ def plan(
             RecursionError,
         ) as error:
             raise ValueError(
-                "Invalid or outdated preview. Generate a new plan."
+                "Invalid or outdated preview. Match the preview’s --retry-failed setting or generate a new plan."
             ) from error
         return (
             client.post(path + "/graph", headers=headers, json=raw)
             .raise_for_status()
             .json()
+        )
+    if retry_failed and limit > 4:
+        raise ValueError(
+            "--retry-failed allows up to four new goals. Set --max-nodes to 4 or fewer."
         )
     if objective in offers:
         data = {"nodes": [{"theorem": "objective", "proposition": objective}]}
@@ -127,7 +144,7 @@ def plan(
         except (KeyError, ValueError, RecursionError) as error:
             raise ValueError("Codex did not return a proof plan.") from error
     try:
-        graph = validate_graph(data, objective, limit, offers)
+        graph = validate_graph(data, objective, limit, offers, retry_failed)
     except ValueError as error:
         raise ValueError("Invalid proof plan. Nothing was submitted.") from error
     if not submit:

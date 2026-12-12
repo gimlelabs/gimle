@@ -216,6 +216,28 @@ An exact verified objective skips Codex. Otherwise the signed-in Codex CLI
 receives the problem, objective, eligible verified propositions and node limit.
 Each new goal gets one Codex attempt in addition to the research team budget.
 
+### Retry a failed proof
+
+With a compatible API and a v0.1.17 or newer runner using `--codex`, add
+`--retry-failed` to allow a second attempt for each new goal. Use the same
+flag when submitting a saved preview.
+
+```sh
+gimle odin plan "$STUDY" --codex --retry-failed > plan.json
+# Review the goals and their max_attempts before submitting.
+gimle odin plan "$STUDY" --submit-file plan.json --retry-failed
+```
+
+Allow up to four new goals with retries (eight proof attempts in total).
+A rejected proof or interrupted run can go to another compatible runner
+before the round expires. Codex receives a failure category and a request
+to change strategy. Raw diagnostics stay out of the prompt. Odin links the
+first attempt in the study. A changed project or unavailable checker needs
+attention before trying again. Repeating the command cannot change a plan
+already submitted.
+
+### Reuse verified goals
+
 Reuse links an earlier Glitnir result in this study with the same saved context.
 It does not replay changed local imports or put theorem names in scope.
 On servers supporting composition, Prover receives the prerequisite statements as
