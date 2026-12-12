@@ -27,6 +27,24 @@ from .worker import project_source
 AGENT_NAME = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
 AGENT_TIMEOUT = 150
 MAX_OUTPUT = 32000
+PROOF_FORMAT = (
+    "--output-format",
+    "json",
+    "--json-schema",
+    json.dumps(
+        {
+            "type": "object",
+            "properties": {
+                "proof": {
+                    "type": "string",
+                    "description": "Lean proof term only, without commentary or Markdown. Empty if unknown.",
+                }
+            },
+            "required": ["proof"],
+            "additionalProperties": False,
+        }
+    ),
+)
 
 
 def codex_command(*, planning: bool = False) -> tuple[str, ...]:
@@ -123,8 +141,17 @@ def _agent_input(job: dict, codex: bool) -> bytes:
     if context:
         inputs["file"] = context["project"]["path"]
         inputs["insert_after_line"] = context["insert_after_line"]
+    claude_proof = (
+        not codex
+        and bool(job.get("proof_order"))
+        and job.get("agents") == ["Claude-Code"]
+    )
+    if claude_proof and context:
+        inputs["prefix"] = "\n".join(
+            context["source"].split("\n")[: context["insert_after_line"]]
+        )
     recovery = ""
-    if codex and job.get("recovery"):
+    if (codex or claude_proof) and job.get("recovery"):
         inputs["recovery"] = {
             k: v for k, v in job["recovery"].items() if k in {"reason", "message"}
         }
@@ -135,7 +162,7 @@ def _agent_input(job: dict, codex: bool) -> bytes:
             "For a timeout or size failure, prefer a short direct proof. "
         )
     lemma = json.dumps(inputs, ensure_ascii=False)
-    if codex:
+    if codex or claude_proof:
         setup = (
             "Your working directory is the prepared Lake project. Read the indicated saved "
             "file through the insertion line and use its imports and declarations. Inspect the "
@@ -143,6 +170,8 @@ def _agent_input(job: dict, codex: bool) -> bytes:
             if context
             else "Use the standard Lean environment. "
         )
+        if claude_proof:
+            setup = "You have no tools or checkout. Use the supplied file prefix if present, otherwise use Init. "
         lemma = (
             "Find a Lean 4 proof of the proposition below. "
             + setup
@@ -191,6 +220,18 @@ def suggest(
             for k, v in environment.items()
             if k in {"HOME", "PATH", "TMPDIR", "LANG", "CODEX_HOME", "OPENAI_API_KEY"}
         }
+    elif job.get("proof_order") and not codex:
+        allowed = {
+            "USER",
+            "HOME",
+            "PATH",
+            "TMPDIR",
+            "LANG",
+            "CLAUDE_CONFIG_DIR",
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+        }
+        environment = {k: v for k, v in environment.items() if k in allowed}
     try:
         with (
             tempfile.TemporaryDirectory(prefix="gimle-odin-") as directory,
@@ -227,6 +268,14 @@ def suggest(
         proof = output.decode().replace("\r\n", "\n").rstrip()
     except UnicodeError:
         return {"failure": "agent_error"}
+    if job.get("proof_order") and not codex:
+        try:
+            response = json.loads(proof)
+            proof = response["structured_output"]["proof"]
+            if response.get("is_error") or not isinstance(proof, str):
+                return {"failure": "agent_error"}
+        except (ValueError, TypeError, KeyError, RecursionError):
+            return {"failure": "agent_error"}
     memory = job.get("research", {}).get("memory_enabled", False)
     if (
         not proof.strip()
@@ -334,6 +383,7 @@ def _post(
     payload: dict,
     *,
     recovery: bool = False,
+    switching: bool = False,
     deadline: float | None = None,
 ):
     """Retry the same request on transient transport or server failure."""
@@ -348,7 +398,10 @@ def _post(
             response = client.post(
                 path,
                 json=payload,
-                headers={"X-Gimle-Recovery": "1"} if recovery else {},
+                headers={
+                    **({"X-Gimle-Recovery": "1"} if recovery else {}),
+                    **({"X-Gimle-Proof-Switch": "1"} if switching else {}),
+                },
             )
             if not retry or response.status_code not in {429, 500, 502, 503, 504}:
                 return response.raise_for_status().json()
@@ -379,8 +432,10 @@ def run_once(
     projects: dict[str, Path] | None = None,
     research: bool = False,
     claude_command: tuple[str, ...] | None = None,
+    claude_proofs: tuple[str, ...] | None = None,
 ) -> bool:
     """Claim a run and request proofs concurrently from the advertised agents."""
+    switching = bool(claude_proofs and use_codex and "Codex" in agents)
     deadline = time.monotonic() + 390
     lease = secrets.token_urlsafe(32)
     job = _post(
@@ -402,6 +457,7 @@ def run_once(
             ),
         },
         recovery=use_codex and "Codex" in agents,
+        switching=switching,
     )
     if job is None:
         return False
@@ -438,6 +494,19 @@ def run_once(
         )
         return True
     selected = job.get("agents", list(agents))
+    claude_job = False
+    if "proof_order" in job:
+        order = job["proof_order"]
+        claude_job = order == ("codex-first" if job.get("recovery") else "claude-first")
+        expected = "Claude-Code" if claude_job else "Codex"
+        if (
+            not switching
+            or order not in ("codex-first", "claude-first")
+            or job.get("agents") != [expected]
+        ):
+            raise ValueError("Invalid switched proof assignment")
+        if claude_job and claude_proofs:
+            agents = {"Claude-Code": claude_proofs}
     if (
         not selected
         or len(set(selected)) != len(selected)
@@ -456,7 +525,7 @@ def run_once(
                     agents[name],
                     job,
                     codex=use_codex and name == "Codex",
-                    project_root=root,
+                    project_root=None if claude_job else root,
                 )
                 for name in selected
             }
@@ -507,11 +576,20 @@ def main() -> int:
         action="store_true",
         help="Allow Claude Code to receive mixed team assignments and project prefixes",
     )
+    parser.add_argument(
+        "--claude-proofs",
+        action="store_true",
+        help="Allow switched proofs with --codex. Share the goal, prerequisite statements, optional failure category, file path and saved Lean prefix with tool-free Claude Code.",
+    )
     args = parser.parse_args()
     claude_command = None
-    if args.claude_research:
+    if args.claude_proofs and not args.codex:
+        parser.error("--claude-proofs requires --codex")
+    if args.claude_research or args.claude_proofs:
         claude = shutil.which("claude")
-        if not args.research or not claude:
+        if not claude:
+            parser.error("Claude Code is required")
+        if args.claude_research and not args.research:
             parser.error("--claude-research needs --research and Claude Code")
         claude_command = (
             claude,
@@ -523,8 +601,6 @@ def main() -> int:
             "",
             "--strict-mcp-config",
             "--no-session-persistence",
-            "--output-format",
-            "text",
         )
     if args.research and not args.codex:
         parser.error("--research requires --codex")
@@ -581,7 +657,12 @@ def main() -> int:
                         use_codex=args.codex,
                         projects=projects,
                         research=args.research,
-                        claude_command=claude_command,
+                        claude_command=claude_command + ("--output-format", "text")
+                        if args.claude_research
+                        else None,
+                        claude_proofs=claude_command + PROOF_FORMAT
+                        if args.claude_proofs
+                        else None,
                     )
                 except httpx.HTTPStatusError as error:
                     if error.response.status_code not in {409, 429}:

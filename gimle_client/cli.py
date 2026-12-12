@@ -134,6 +134,11 @@ def main() -> int:
         action="store_true",
         help="Allow one recovery attempt per new goal (up to four new goals, eight attempts total). Repeat this flag when submitting a saved recovery plan.",
     )
+    planner.add_argument(
+        "--proof-order",
+        choices=("codex-first", "claude-first"),
+        help="Allow one retry with the other agent. Claude Code receives the goal, prerequisite statements, optional failure category, file path and saved file through the insertion line. Repeat this option on submission.",
+    )
     planner.add_argument("--max-nodes", type=int, choices=range(1, 9), default=4)
     planner.add_argument(
         "--submit", action="store_true", help="Queue this generated plan immediately"
@@ -262,6 +267,7 @@ def main() -> int:
                             args.submit,
                             args.submit_file,
                             args.retry_failed,
+                            args.proof_order,
                         )
                     except ValueError as error:
                         print(error, file=sys.stderr)
