@@ -74,7 +74,7 @@ def _agent_input(job: dict, codex: bool) -> bytes:
             'Return only {"nodes":[{"theorem":"name","proposition":"True","depends_on":[]}]}. '
             "Use unique simple ASCII identifiers starting with a letter. Use closed single-line "
             "propositions, exact verified propositions as leaves when useful, and at most max_nodes "
-            "nodes. Use dependencies as hypotheses in downstream proofs. Do not reference their names in propositions. "
+            "nodes. At most max_new_goals may be new. Verified leaves are free. Use dependencies as hypotheses in downstream proofs. Do not reference their names in propositions. "
             "All nodes must lead to the single final objective copied exactly. No cycles.\n"
             + json.dumps(job["planning"], ensure_ascii=False)
         ).encode()
