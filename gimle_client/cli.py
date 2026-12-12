@@ -1,0 +1,297 @@
+"""Command-line client for the Gimle API."""
+
+import argparse
+import json
+import os
+import shutil
+import sys
+from importlib import metadata
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+import httpx
+
+from .protocol import TOOLCHAIN, manifest_digest, prepared_project
+
+
+def whoami(client: httpx.Client, key: str) -> dict[str, str]:
+    """Fetch the account associated with a Gimle key."""
+    response = client.get("/v1/me", headers={"Authorization": "Bearer " + key})
+    response.raise_for_status()
+    result = response.json()
+    if not isinstance(result, dict) or not all(
+        isinstance(result.get(field), str) for field in ("id", "login")
+    ):
+        raise ValueError("Invalid identity response")
+    return result
+
+
+def api_origin() -> str:
+    """Validate the origin before sending credentials."""
+    origin = os.getenv("GIMLE_API_URL")
+    if not origin:
+        raise ValueError("Set GIMLE_API_URL explicitly before connecting to Gimle.")
+    try:
+        url = urlsplit(origin)
+        _ = url.port
+    except ValueError:
+        raise ValueError("Invalid GIMLE_API_URL") from None
+    if (
+        not url.hostname
+        or url.username
+        or url.password
+        or url.path not in ("", "/")
+        or url.query
+        or url.fragment
+        or not (
+            url.scheme == "https"
+            or url.scheme == "http"
+            and url.hostname in {"127.0.0.1", "localhost", "::1"}
+        )
+    ):
+        raise ValueError(
+            "GIMLE_API_URL must be an HTTPS origin or loopback HTTP origin."
+        )
+    return origin
+
+
+def doctor() -> int:
+    """Inspect local prerequisites without invoking agents or making requests."""
+    try:
+        origin = api_origin() if os.getenv("GIMLE_API_URL") else "unset"
+    except ValueError:
+        print("Invalid GIMLE_API_URL. Use HTTPS or loopback HTTP.", file=sys.stderr)
+        return 2
+    print(f"API address: {origin}")
+    if not os.getenv("GIMLE_API_URL"):
+        print("For hosted Gimle, set GIMLE_API_URL=https://api.gimlelabs.com")
+    print("API key: " + ("configured" if os.getenv("GIMLE_API_KEY") else "unset"))
+    for package in ("gimle-worker", "glitnir"):
+        try:
+            version = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            version = "not installed in this environment"
+        print(f"{package.capitalize()}: {version}")
+    print(f"Required Lean toolchain: {TOOLCHAIN}")
+    for label, program in (
+        ("Lean", "lean"),
+        ("Lake", "lake"),
+        ("Codex", "codex"),
+        ("Claude Code", "claude"),
+    ):
+        print(f"{label}: " + ("found" if shutil.which(program) else "not on PATH"))
+    print("Local inventory only. Run gimle whoami to test API access.")
+    return 0
+
+
+def main() -> int:
+    """Inspect identity, submit a proof, or retrieve its job as JSON."""
+    parser = argparse.ArgumentParser(prog="gimle")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("whoami")
+    commands.add_parser(
+        "doctor", help="List local prerequisites without contacting Gimle"
+    )
+    checks = commands.add_parser("glitnir").add_subparsers(
+        dest="operation", required=True
+    )
+    for operation in ("check", "file", "candidate"):
+        submit = checks.add_parser(operation)
+        submit.add_argument("file", type=Path)
+        submit.add_argument("--request-id", type=UUID)
+        if operation != "check":
+            submit.add_argument(
+                "--project", metavar="NAME", help="Name configured on a worker"
+            )
+            submit.add_argument(
+                "--project-root",
+                type=Path,
+                help="Local checkout used to bind the file and manifest",
+            )
+        if operation == "candidate":
+            submit.add_argument("block", type=Path)
+            submit.add_argument("--after-line", type=int, required=True)
+            submit.add_argument("--theorem", required=True)
+    checks.add_parser("get").add_argument("job", type=UUID)
+    odin = commands.add_parser("odin").add_subparsers(dest="operation", required=True)
+    lemma = odin.add_parser(
+        "submit", help="Submit a lemma from a prepared Lake checkout"
+    )
+    research = odin.add_parser(
+        "research", help="Investigate a problem in a prepared Lake checkout"
+    )
+    for command in (lemma, research):
+        command.add_argument("file", type=Path)
+        command.add_argument("--project", required=True, metavar="NAME")
+        command.add_argument("--project-root", required=True, type=Path)
+        command.add_argument("--after-line", required=True, type=int)
+        command.add_argument("--request-id", type=UUID)
+    research.add_argument("--problem", required=True)
+    research.add_argument(
+        "--objective", help="Exact single-line Lean goal for stopping early"
+    )
+    research.add_argument("--teams", type=int, default=2, choices=range(2, 5))
+    research.add_argument("--exchanges", type=int, default=0, choices=range(5))
+    research.add_argument("--lemmas", type=int, default=1, choices=[1, 2])
+    research.add_argument("--rounds", type=int, default=1, choices=range(1, 21))
+    research.add_argument(
+        "--mixed",
+        action="store_true",
+        help="Share the problem, notes and file prefix with Claude Code as well as Codex",
+    )
+    lemma.add_argument("--theorem", required=True)
+    lemma.add_argument("--proposition", required=True)
+    lemma.add_argument(
+        "--agent",
+        action="append",
+        metavar="NAME",
+        help="Select an agent by name. Repeat to select more than one.",
+    )
+    lemma.add_argument(
+        "--attempt-timeout-seconds",
+        type=int,
+        help="Override the timeout for each selected agent.",
+    )
+    odin.add_parser("get").add_argument("job", type=UUID)
+    args = parser.parse_args()
+    if args.command == "doctor":
+        return doctor()
+    project = None
+    if args.command == "glitnir" and args.operation in {"file", "candidate"}:
+        if bool(args.project) != bool(args.project_root):
+            parser.error("Use --project and --project-root together")
+        if args.project:
+            try:
+                root = args.project_root.resolve(strict=True)
+                project = {
+                    "name": args.project,
+                    "path": args.file.resolve(strict=True).relative_to(root).as_posix(),
+                    "manifest_sha256": manifest_digest(root),
+                }
+            except (OSError, ValueError) as error:
+                parser.error(str(error))
+    if args.command == "odin" and args.operation in ("submit", "research"):
+        try:
+            root = args.project_root.resolve(strict=True)
+            path = args.file.resolve(strict=True)
+            context = {
+                "project": {
+                    "name": args.project,
+                    "path": path.relative_to(root).as_posix(),
+                    "manifest_sha256": prepared_project(root),
+                },
+                "source": path.read_text(encoding="utf-8"),
+                "insert_after_line": args.after_line,
+            }
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    key = os.getenv("GIMLE_API_KEY")
+    if not key:
+        print("Set GIMLE_API_KEY to a key from your Gimle account.", file=sys.stderr)
+        return 2
+    try:
+        origin = api_origin()
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
+    try:
+        with httpx.Client(base_url=origin, timeout=10) as client:
+            if args.command == "whoami":
+                result = whoami(client, key)
+            elif args.command == "odin":
+                headers = {"Authorization": "Bearer " + key}
+                if args.operation == "get":
+                    response = client.get(f"/v1/odin/runs/{args.job}", headers=headers)
+                elif args.operation == "research":
+                    request_id = args.request_id or uuid4()
+                    print(f"Request ID: {request_id}", file=sys.stderr)
+                    response = client.post(
+                        "/v1/odin/research",
+                        headers=headers,
+                        json={
+                            "request_id": str(request_id),
+                            "problem": args.problem,
+                            "objective": args.objective,
+                            "context": context,
+                            "teams": args.teams,
+                            "exchanges": args.exchanges,
+                            "lemmas": args.lemmas,
+                            "rounds": args.rounds,
+                            "mixed": args.mixed,
+                        },
+                    )
+                else:
+                    request_id = args.request_id or uuid4()
+                    print(f"Request ID: {request_id}", file=sys.stderr)
+                    response = client.post(
+                        "/v1/odin/runs",
+                        headers=headers,
+                        json={
+                            "request_id": str(request_id),
+                            "theorem": args.theorem,
+                            "proposition": args.proposition,
+                            "context": context,
+                            **(
+                                {"agents": args.agent} if args.agent is not None else {}
+                            ),
+                            **(
+                                {
+                                    "attempt_timeout_seconds": args.attempt_timeout_seconds
+                                }
+                                if args.attempt_timeout_seconds is not None
+                                else {}
+                            ),
+                        },
+                    )
+                result = response.raise_for_status().json()
+            else:
+                headers = {"Authorization": "Bearer " + key}
+                if args.operation != "get":
+                    source = args.file.read_text(encoding="utf-8")
+                    request_id = args.request_id or uuid4()
+                    print(f"Request ID: {request_id}", file=sys.stderr)
+                    data = {"request_id": str(request_id), "source": source}
+                    if args.operation != "check":
+                        data["mode"] = args.operation
+                    if project:
+                        data["project"] = project
+                    if args.operation == "candidate":
+                        data["candidate"] = {
+                            "block": args.block.read_text(encoding="utf-8"),
+                            "insert_after_line": args.after_line,
+                            "theorem": args.theorem,
+                        }
+                    response = client.post(
+                        "/v1/glitnir/checks",
+                        headers=headers,
+                        json=data,
+                    )
+                else:
+                    response = client.get(
+                        f"/v1/glitnir/checks/{args.job}", headers=headers
+                    )
+                response.raise_for_status()
+                result = response.json()
+            print(json.dumps(result))
+    except httpx.HTTPStatusError as error:
+        print(f"Gimle returned HTTP {error.response.status_code}.", file=sys.stderr)
+        if args.command == "odin" and error.response.status_code in {409, 422}:
+            detail = error.response.json().get("detail")
+            messages = (
+                [row["msg"] for row in detail] if isinstance(detail, list) else [detail]
+            )
+            for message in messages:
+                if isinstance(message, str):
+                    print(message, file=sys.stderr)
+        return 1
+    except (ValueError, httpx.InvalidURL):
+        print("Invalid API address or identity response.", file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except httpx.RequestError:
+        print("Unable to reach the Gimle API.", file=sys.stderr)
+        return 1
+    return 0

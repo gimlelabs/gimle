@@ -1,0 +1,109 @@
+# Gimle
+
+Submit Lean proofs, connect your own verification machines and coordinate
+coding agents on mathematical problems. The hosted [Gimle workspace](https://app.gimlelabs.com)
+is invite-only during beta. Reading results in a browser requires no installation.
+
+| Command | What it does | What you need |
+| --- | --- | --- |
+| `gimle` | Submit work and read results | API key for hosted commands |
+| `gimle-worker` | Verify Lean proofs with Glitnir | Worker key, Glitnir backend, Lean |
+| `gimle-odin` | Run local coding agents for Prover and Research | Runner key and signed-in coding agents |
+
+All three commands install together. You can run them on different machines.
+The [Glitnir VS Code extension](https://github.com/gimlelabs/glitnir) is optional.
+
+## Start with the CLI
+
+On macOS or Linux, install uv and Python 3.12 or newer. From a checkout run:
+
+```sh
+uv venv --python 3.12
+uv pip install .
+source .venv/bin/activate
+export GIMLE_API_URL=https://api.gimlelabs.com
+gimle doctor
+```
+
+For a downloaded release, verify the checksum and replace `uv pip install .`
+with `uv pip install ./gimle_worker-*.whl` in a folder containing a single
+release wheel. Use a fresh environment if you already have the beta bundle.
+
+Doctor inspects local prerequisites without contacting a service. Missing
+agent CLIs are fine on a verification-only machine. Set the API URL in each terminal. For
+local development, explicitly set it to your loopback server address.
+
+For submissions, create an API key in [Setup](https://app.gimlelabs.com/account/setup).
+Supply it through your secret manager as `GIMLE_API_KEY` and run `gimle whoami`.
+Use a separate key per installation. Keep keys out of shell history and Git.
+
+## Connect a verifier
+
+Download and unpack the matching bundle from Setup. With the same virtual
+environment active, install the **Glitnir** wheel from the bundle. Install
+elan, then run:
+
+```sh
+uv pip install ./glitnir-*.whl
+elan toolchain install leanprover/lean4:v4.36.0
+gimle-worker run --prompt-key
+```
+
+In Setup → Glitnir workers, create a worker key and save it before closing
+the dialog. Paste it at the prompt, then refresh connections in Setup. On Linux the checker needs bubblewrap
+and working unprivileged user namespaces. On macOS it uses Seatbelt.
+Keep it running and select **Run test check** on that worker in Setup.
+
+## Connect Odin
+
+In another terminal activate the environment and set the API URL. Sign in
+to the Codex CLI, create an Odin key in Setup, then run:
+
+```sh
+gimle-odin --prompt-key --codex --research
+```
+
+Omit `--research` for Prover only. To enable mixed research also install and
+sign in to Claude Code with support for `--safe-mode` and `--effort low`.
+Add `--claude-research` to the runner command and select mixed teams in the
+workspace or add `--mixed` to `gimle odin research`. Codex still handles
+the proof attempts in this example.
+Research can use 2–4 teams, 0–4 extra discussion turns, 1–2 proposal slots per
+team and 1–20 rounds. The upper bound per round is one comparison plus
+`teams × (1 + exchanges + 2 × lemmas)` agent sessions. Review provider
+usage before starting. A single runner processes assignments sequentially.
+Use separate runner keys for concurrent teams.
+
+Odin Prover can run another trusted executable with `--agent NAME=/absolute/path`.
+It receives JSON on stdin containing the theorem, proposition and optional project
+file and insertion line. Write only a Lean proof term to stdout. Exit with
+empty stdout if no proof was found.
+
+## Use an existing Lean project
+
+Build the needed imports in a trusted checkout. Add `--project proofs=/absolute/path`
+to each worker and runner command using the appropriate local path. Use the same
+project name, Lake manifest, toolchain and saved file. In a third terminal activate the client,
+set the API URL and API key, then run from the project root:
+
+```sh
+gimle glitnir file Proof.lean --project proofs --project-root .
+gimle odin research Proof.lean --project proofs --project-root . --after-line 1 \
+  --problem "Find a bound on Nat.ofBits using the imported Batteries lemmas" \
+  --teams 2 --exchanges 1 --lemmas 2 --rounds 2
+```
+
+The example assumes line 1 is `import Batteries.Data.Nat.Lemmas`. Set
+`--objective` to an exact closed Lean proposition to stop after the round
+that verifies it. Use the workspace to monitor, pause or resume a study.
+
+Submissions send the saved source to Gimle. Codex can inspect the checkout.
+Mixed research sends the problem, objective, file prefix, team notes, focus,
+shared comparison and verified lemmas to Claude Code. Only use projects and
+providers you trust. Agent processes inherit non-Gimle environment variables.
+Use a dedicated account for runners and keep unrelated secrets out of it.
+
+## Development
+
+Run `uv sync --locked`, then `uv run pytest`, `uv run ruff check` and
+`uv run ruff format --check`. See [the release procedure](RELEASING.md).

@@ -1,0 +1,84 @@
+name: Client
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          enable-cache: false
+      - run: uv sync --locked --python 3.12
+      - run: |
+          .venv/bin/ruff check
+          .venv/bin/ruff format --check
+          .venv/bin/python -m pytest -q
+      - run: |
+          uv build --wheel
+          .venv/bin/python scripts/check_wheel.py
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: client
+          path: |
+            dist/*.whl
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  smoke:
+    needs: test
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: client
+          path: dist
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          enable-cache: false
+      - run: |
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          uv venv --python 3.12 "$RUNNER_TEMP/smoke"
+          uv pip install --python "$RUNNER_TEMP/smoke/bin/python" dist/*.whl
+          cd "$RUNNER_TEMP"
+          smoke/bin/gimle --help
+          smoke/bin/gimle doctor
+          smoke/bin/gimle-worker --help
+          smoke/bin/gimle-odin --help
+
+  draft:
+    needs: smoke
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: client
+          path: dist
+      - working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --title "Gimle $GITHUB_REF_NAME" \
+            --notes "Gimle CLI, Odin runner and Glitnir worker. See README for setup." \
+            ./*.whl SHA256SUMS

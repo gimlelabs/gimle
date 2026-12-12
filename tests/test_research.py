@@ -1,0 +1,160 @@
+"""Mixed research and project submissions."""
+
+import json
+
+import pytest
+
+
+@pytest.mark.parametrize("mixed", [True, False])
+def test_research_runner(tmp_path, mixed):
+    """Use a real subprocess to check the review protocol and opt-in."""
+    import sys
+
+    import httpx
+
+    from gimle_client.odin_runner import run_once
+
+    def transport(request):
+        data = json.loads(request.content)
+        if request.url.path.endswith("/claim"):
+            assert (
+                data["research"]
+                and data["research_v2"]
+                and data["claude_research"] == mixed
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "id": "job",
+                    "lease": data["lease"],
+                    "research": {
+                        "team": "A",
+                        "phase": "followup" if mixed else "review",
+                        "agent": "Claude Code" if mixed else "Codex",
+                        "problem": "addition",
+                        "findings": [{"notes": "induction"}],
+                    },
+                },
+            )
+        assert request.url.path == "/v1/odin/research/job/complete"
+        assert data["notes"] == "identity" and data["lemma"]["theorem"] == "demo"
+        return httpx.Response(200, json={})
+
+    script = tmp_path / "agent.py"
+    script.write_text(
+        'import sys\nassert "induction" in sys.stdin.read()\nprint(\'{"notes":"identity","lemma":{"theorem":"demo","proposition":"True"}}\')'
+    )
+    with httpx.Client(
+        base_url="https://test.local", transport=httpx.MockTransport(transport)
+    ) as client:
+        assert run_once(
+            client,
+            {"Codex": ("never-run",) if mixed else (sys.executable, str(script))},
+            claude_command=(sys.executable, str(script)) if mixed else None,
+            use_codex=True,
+            research=True,
+        )
+
+
+def test_research_project_cli(tmp_path, monkeypatch):
+    """Submit the saved project to Research with the same binding as Prover."""
+    import sys
+
+    import httpx
+
+    from gimle_client import cli
+
+    (tmp_path / "lakefile.toml").write_text("")
+    (tmp_path / "lake-manifest.json").write_text("{}")
+    source = tmp_path / "Proof.lean"
+    source.write_text("import Batteries\n")
+
+    def submit(request):
+        assert request.url.path == "/v1/odin/research"
+        payload = json.loads(request.content)
+        assert payload["context"]["project"]["path"] == "Proof.lean"
+        assert payload["context"]["source"] == "import Batteries\n"
+        assert payload["teams"] == 3 and payload["mixed"] is False
+        return httpx.Response(202, json={"id": "ok"})
+
+    client = httpx.Client(
+        base_url="https://test.local", transport=httpx.MockTransport(submit)
+    )
+    monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs: client)
+    monkeypatch.setenv("GIMLE_API_KEY", "test")
+    monkeypatch.setenv("GIMLE_API_URL", "https://test.local")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "gimle",
+            "odin",
+            "research",
+            str(source),
+            "--project-root",
+            str(tmp_path),
+            "--project",
+            "proofs",
+            "--after-line",
+            "1",
+            "--problem",
+            "Parity",
+            "--teams",
+            "3",
+        ],
+    )
+    assert cli.main() == 0
+
+
+def test_claude_research_flags(monkeypatch):
+    """The Claude research command disables tools, customizations and history."""
+    import sys
+
+    from gimle_client import odin_runner
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["gimle-odin", "--once", "--codex", "--research", "--claude-research"],
+    )
+    monkeypatch.setenv("GIMLE_ODIN_KEY", "test")
+    monkeypatch.setenv("GIMLE_API_URL", "https://test.local")
+    monkeypatch.setattr(odin_runner.shutil, "which", lambda name: "/bin/" + name)
+
+    def inspect(client, agents, *, claude_command, **kwargs):
+        assert claude_command[0] == "/bin/claude"
+        assert {
+            "--safe-mode",
+            "--strict-mcp-config",
+            "--no-session-persistence",
+        } <= set(claude_command)
+        assert claude_command[claude_command.index("--tools") + 1] == ""
+        assert claude_command[claude_command.index("--effort") + 1] == "low"
+        assert list(agents) == ["Codex"]
+        return False
+
+    monkeypatch.setattr(odin_runner, "run_once", inspect)
+    assert odin_runner.main() == 0
+
+
+def test_claude_notes_are_text_only():
+    """A tool-free teammate must not pass simulated shell calls to the notebook."""
+    from gimle_client.odin_runner import _agent_input, _report
+
+    job = {
+        "research": {
+            "agent": "Claude Code",
+            "phase": "discussion1",
+            "team": "A",
+            "problem": "Parity",
+        }
+    }
+    assert b"no tools" in _agent_input(job, False)
+    assert b"no tools" not in _agent_input(
+        {"research": {**job["research"], "agent": "Codex"}}, True
+    )
+    for phase in ("explore", "review"):
+        content = '<invoke name="Bash">fake execution</invoke>'
+        if phase == "review":
+            content = json.dumps({"notes": content, "lemma": None})
+        assert _report(phase, content) == {"failure": "agent_error"}

@@ -1,0 +1,26 @@
+# Client releases
+
+The three commands ship together as one pure Python wheel. Keep the existing
+distribution name for upgrades. Glitnir's checker is installed separately.
+
+1. Update the version in pyproject.toml and run `uv lock`. Review the changes
+   to dependencies and the client files listed in scripts/check_wheel.py.
+2. Run the README development checks, then `uv build --wheel` and
+   `.venv/bin/python scripts/check_wheel.py` with a clean dist directory.
+   CI tests a fresh install on Linux and macOS. Download the client artifact
+   from the exact main commit that passed both jobs.
+3. In the artifact directory run `shasum -a 256 -c SHA256SUMS`. Test with a
+   staging account, dedicated keys and a trusted project. Confirm whoami,
+   a Glitnir check and an Odin study with a verified objective. Revoke test
+   keys afterwards. Repeat a sample check with the previous supported wheel
+   in a separate environment to confirm rollback.
+4. Tag that commit with v followed by the exact package version. Restrict
+   release tags to maintainers. Pushing the tag runs CI and creates a draft
+   GitHub release. Compare the draft checksum with the tested main artifact.
+   Investigate differences and repeat staging tests before publishing.
+5. Publish the reviewed draft manually. Update the hosted download link only
+   after verifying the published files. Keep the previous download available.
+   To roll back, restore the previous link and restart the clients from the
+   previous environment. Never replace files on an existing release.
+
+This workflow does not publish to PyPI or deploy the hosted service.
