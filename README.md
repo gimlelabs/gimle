@@ -144,6 +144,30 @@ Changed source, manifest or toolchain may require fresh checks and a new
 import. The CLI refuses to overwrite an edited version. It does not update
 existing imports automatically.
 
+### Recheck dependent proofs
+
+After reviewing the export, register the library and your dependent modules
+with Lake. Run this in the trusted project after a change, or add it to CI.
+
+```sh
+gimle odin library "$CHECK_A" "$CHECK_B" --project-root . --recheck-dependents
+```
+
+Lean resolves imports for each local source file. The command finds direct
+and indirect imports of this exact library version, including imports of
+individual lemmas. Lake rebuilds prerequisites, then Glitnir checks the
+exported lemmas and each dependent file once in dependency order. The JSON
+result lists `dependents` and `local_receipts`. A failed check, unresolved
+import (even in an unrelated file), cycle among dependents, or empty selection
+stops the command without a successful report.
+
+The scan skips hidden files and directories, linked directories, nested Lake
+packages and the root Lake configuration. Keep the checkout unchanged during
+the scan. When replacing a library, review and migrate imports first. Files
+still using the previous version are outside the new version's results.
+This command runs on demand and checks files in the current environment.
+It cannot establish that a changed dependency preserves a proposition's meaning.
+
 With the pinned toolchain available, run `GIMLE_TEST_LAKE=1 uv run pytest`
 to include the dependency breakage and recovery test.
 

@@ -203,6 +203,21 @@ def test_dependency_build(tmp_path: Path) -> None:
     )
     build = ["lake", "build", "Result"]
     subprocess.run(build, cwd=tmp_path, check=True)
+    from gimle_client.library import _dependents, _source_imports
+
+    (tmp_path / "Indirect.lean").write_text("import Result\n")
+    (tmp_path / "Unrelated.lean").write_text("-- import Result\nimport Init\n")
+    (tmp_path / ".lake/Ignore.lean").write_text("import MissingModule\n")
+    root = tmp_path.resolve()
+    name = result["directory"]
+    entries = json.loads((root / name / "receipts.json").read_text())["lemmas"]
+    graph = _source_imports(root)
+    assert _dependents(graph, name, entries) == ["Result.lean", "Indirect.lean"]
+    unrelated = root / "Unrelated.lean"
+    unrelated.write_text("import MissingModule\n")
+    with pytest.raises(ValueError, match="Unrelated.lean"):
+        _source_imports(root)
+    unrelated.write_text("import Init\n")
     module = next((tmp_path / result["directory"]).glob("L*.lean"))
     content = module.read_bytes()
     module.write_text("import Init\n")
@@ -212,3 +227,93 @@ def test_dependency_build(tmp_path: Path) -> None:
     assert broken.returncode and "Unknown identifier" in broken.stdout + broken.stderr
     module.write_bytes(content)
     subprocess.run(build, cwd=tmp_path, check=True)
+
+
+def test_dependent_cli(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Discover the transitive closure and require every consumer to pass."""
+    import sys
+
+    from gimle_client import cli, library
+    from gimle_client.protocol import Receipt
+
+    record = candidate("shared")
+    info = export(tmp_path, record)
+    name = info["directory"]
+    monkeypatch.setenv("GIMLE_API_KEY", "test")
+    monkeypatch.setenv("GIMLE_API_URL", "https://example.test")
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json=record))
+    original = httpx.Client
+    monkeypatch.setattr(
+        cli.httpx, "Client", lambda **kw: original(transport=transport, **kw)
+    )
+    args = [
+        "gimle",
+        "odin",
+        "library",
+        record["id"],
+        "--project-root",
+        str(tmp_path),
+        "--recheck-dependents",
+    ]
+    monkeypatch.setattr(sys, "argv", args)
+    (tmp_path / "Middle.lean").write_text(info["import"])
+    (tmp_path / "End.lean").write_text("import Middle")
+    imports = {
+        "Middle.lean": {name + "/All.lean"},
+        "End.lean": {"Middle.lean"},
+        "Other.lean": set(),
+    }
+    monkeypatch.setattr(library, "_source_imports", lambda root: imports)
+    builds = []
+    monkeypatch.setattr(library.subprocess, "run", lambda cmd, **kw: builds.append(cmd))
+    calls = []
+    reject = False
+
+    def evaluate(source, check, binding, *, projects):
+        calls.append(check["project"]["path"])
+        if reject and calls[-1] == "End.lean":
+            return Receipt(verdict="rejected", message="broken")
+        return Receipt(verdict="checked", claims={"shared": "checked"}, message="ok")
+
+    monkeypatch.setattr(library, "evaluate_headless", evaluate)
+    assert cli.main() == 0
+    assert calls[1:] == ["Middle.lean", "End.lean"]
+    assert json.loads(capsys.readouterr().out)["dependents"] == calls[1:]
+    assert builds[0][-2:] == ["./Middle.lean:deps", "./End.lean:deps"]
+    calls.clear()
+    reject = True
+    assert cli.main() == 1
+    failure = capsys.readouterr()
+    assert "End.lean" in failure.err and not failure.out
+    imports["Middle.lean"].add("End.lean")
+    assert cli.main() == 1
+    assert "cycle" in capsys.readouterr().err.lower()
+    imports.clear()
+    assert cli.main() == 1
+    assert "No dependent" in capsys.readouterr().err
+    assert len(calls) == 3
+    imports["End.lean"] = {name + "/All.lean"}
+    monkeypatch.setattr(
+        library.subprocess,
+        "run",
+        lambda *a, **kw: (tmp_path / "End.lean").write_text("import Init"),
+    )
+    assert cli.main() == 1
+    assert "Source changed" in capsys.readouterr().err
+
+
+def test_version_scoped_graph() -> None:
+    """Follow individual leaves and diamonds once without crossing versions."""
+    from gimle_client.library import _dependents
+
+    graph = {
+        "A.lean": {"New/L1.lean"},
+        "B.lean": {"New/All.lean"},
+        "C.lean": {"A.lean", "B.lean"},
+        "OldConsumer.lean": {"Old/All.lean"},
+    }
+    assert _dependents(graph, "New", {"shared": {"module": "L1"}}) == [
+        "A.lean",
+        "B.lean",
+        "C.lean",
+    ]
