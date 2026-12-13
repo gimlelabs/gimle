@@ -206,6 +206,16 @@ def main() -> int:
         metavar="1–320",
         help="Cap queued proofs including retries across all rounds. Notebook turns continue.",
     )
+    research.add_argument(
+        "--auto-plan",
+        action="store_true",
+        help="Ask a planning-enabled Codex runner to plan each automatic round. Requires --objective and --proof-budget.",
+    )
+    research.add_argument(
+        "--share-comparison",
+        action="store_true",
+        help="Include the previous shared comparison in planning. May quote private notes.",
+    )
     research.add_argument("--rounds", type=int, default=1, choices=range(1, 21))
     research.add_argument(
         "--mixed",
@@ -465,7 +475,18 @@ def main() -> int:
                         if value is not None
                     }
                     route = "/v1/odin/research"
-                    if args.proof_budget is not None:
+                    if args.share_comparison and not args.auto_plan:
+                        parser.error("--share-comparison requires --auto-plan")
+                    if args.auto_plan:
+                        if not args.proof_budget or not args.objective:
+                            parser.error(
+                                "--auto-plan requires --objective and --proof-budget"
+                            )
+                        limits.update(
+                            auto_plan=True, share_comparison=args.share_comparison
+                        )
+                        route += "/planned"
+                    elif args.proof_budget is not None:
                         route += "/budgeted"
                     elif limits:
                         route += "/bounded"
@@ -551,6 +572,7 @@ def main() -> int:
     except httpx.HTTPStatusError as error:
         if error.response.status_code in {404, 405} and error.request.url.path in {
             "/v1/odin/research/bounded",
+            "/v1/odin/research/planned",
             "/v1/odin/research/budgeted",
         }:
             print(

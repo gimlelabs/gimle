@@ -327,6 +327,41 @@ An exact verified objective skips Codex. Otherwise the signed-in Codex CLI
 receives the problem, objective, eligible verified propositions and node limit.
 Each new goal gets one Codex attempt in addition to the research team budget.
 
+### Let your Odin runner plan proofs
+
+With a compatible API and v0.1.28 or newer, keep your Glitnir worker running
+and start a Codex runner with automatic planning enabled. For a prepared
+project called `proofs`, run this at its root.
+
+```sh
+gimle-odin --prompt-key --codex --research --auto-plan --project proofs=.
+```
+
+In another terminal submit a study, or select **Plan proofs automatically
+with Codex** in Odin Research for a standalone Lean objective.
+
+```sh
+gimle odin research Proof.lean --project proofs --project-root . --after-line 1 \
+  --problem "Prove the two identities for natural numbers." \
+  --objective '∀ n : Nat, n + 0 = n ∧ n * 1 = n' \
+  --auto-plan --proof-budget 6 --rounds 2
+```
+
+The submit command can exit immediately. Each round starts with a planning
+turn on one opted-in runner. Codex receives the problem, objective, eligible
+verified propositions and prior graph outcomes. Add `--share-comparison` to
+the study to include the preceding comparison, which can quote private notes.
+Team notebooks and saved source are excluded from the planning prompt.
+Research and proof turns retain their usual context.
+
+Each graph has up to four goals including the exact objective. Each new goal
+gets one proof attempt. Reused proofs cost no attempts. Planning calls can
+incur provider costs separately. With `--retry-turns`, a failed planning turn
+can retry once. If planning fails, teams can still propose lemmas.
+Pausing takes effect after the current round. Resuming within the original
+round limit preserves planning. Extending the study beyond that limit turns
+planning off. The runner skips planning when the proof budget runs out.
+
 ### Follow automatic research rounds
 
 With client 0.1.27 or newer, start a study with a formal objective, automatic

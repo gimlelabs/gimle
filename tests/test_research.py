@@ -59,7 +59,7 @@ def test_research_runner(tmp_path, mixed, memory):
         )
 
 
-@pytest.mark.parametrize("limited", [False, True, "unsupported", "budget"])
+@pytest.mark.parametrize("limited", [False, True, "unsupported", "budget", "planned"])
 @pytest.mark.parametrize("acknowledged", [False, True])
 def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limited):
     """Submit the saved project to Research with the same binding as Prover."""
@@ -76,12 +76,24 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
 
     def submit(request):
         assert request.url.path == "/v1/odin/research" + (
-            "/budgeted" if limited == "budget" else "/bounded" if limited else ""
+            "/planned"
+            if limited == "planned"
+            else "/budgeted"
+            if limited == "budget"
+            else "/bounded"
+            if limited
+            else ""
         )
         payload = json.loads(request.content)
         assert payload["context"]["project"]["path"] == "Proof.lean"
         assert payload["context"]["source"] == "import Batteries\n"
         if limited:
+            if limited == "planned":
+                assert (
+                    payload["auto_plan"]
+                    and payload["share_comparison"]
+                    and payload["proof_budget"] == 7
+                )
             if limited == "budget":
                 assert payload["proof_budget"] == 7
             assert payload["max_parallel"] == 2 and payload["round_minutes"] == 15
@@ -121,6 +133,18 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
             "--retry-turns",
         ]
         + (["--max-parallel", "2", "--round-minutes", "15"] if limited else [])
+        + (
+            [
+                "--objective",
+                "True",
+                "--auto-plan",
+                "--share-comparison",
+                "--proof-budget",
+                "7",
+            ]
+            if limited == "planned"
+            else []
+        )
         + (["--proof-budget", "7"] if limited == "budget" else []),
     )
     if limited == "unsupported":
