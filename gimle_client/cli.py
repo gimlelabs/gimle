@@ -174,6 +174,19 @@ def main() -> int:
         action="store_true",
         help="Retry each interrupted research turn and comparison once with the same agent. May add up to 29 sessions per round.",
     )
+    research.add_argument(
+        "--max-parallel",
+        type=int,
+        choices=range(1, 9),
+        help="Maximum concurrent Odin jobs per round. Glitnir runs separately.",
+    )
+    research.add_argument(
+        "--round-minutes",
+        type=int,
+        choices=range(1, 121),
+        metavar="1–120",
+        help="Stop research if a round exceeds this many minutes, including waiting and verification.",
+    )
     research.add_argument("--rounds", type=int, default=1, choices=range(1, 21))
     research.add_argument(
         "--mixed",
@@ -307,11 +320,20 @@ def main() -> int:
                 elif args.operation == "research":
                     request_id = args.request_id or uuid4()
                     print(f"Request ID: {request_id}", file=sys.stderr)
+                    limits = {
+                        name: value
+                        for name, value in (
+                            ("max_parallel", args.max_parallel),
+                            ("round_minutes", args.round_minutes),
+                        )
+                        if value is not None
+                    }
                     response = client.post(
-                        "/v1/odin/research",
+                        "/v1/odin/research/bounded" if limits else "/v1/odin/research",
                         headers=headers,
                         json={
                             "request_id": str(request_id),
+                            **limits,
                             "problem": args.problem,
                             "objective": args.objective,
                             "context": context,
@@ -386,6 +408,15 @@ def main() -> int:
                 result = response.json()
             print(json.dumps(result))
     except httpx.HTTPStatusError as error:
+        if (
+            error.response.status_code in {404, 405}
+            and error.request.url.path == "/v1/odin/research/bounded"
+        ):
+            print(
+                "Research limits require a newer Gimle API. No unlimited study was submitted.",
+                file=sys.stderr,
+            )
+            return 1
         print(f"Gimle returned HTTP {error.response.status_code}.", file=sys.stderr)
         if args.command == "odin" and error.response.status_code in {409, 422}:
             detail = error.response.json().get("detail")

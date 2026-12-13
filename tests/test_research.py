@@ -59,8 +59,9 @@ def test_research_runner(tmp_path, mixed, memory):
         )
 
 
+@pytest.mark.parametrize("limited", [False, True, "unsupported"])
 @pytest.mark.parametrize("acknowledged", [False, True])
-def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged):
+def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limited):
     """Submit the saved project to Research with the same binding as Prover."""
     import sys
 
@@ -74,10 +75,14 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged):
     source.write_text("import Batteries\n")
 
     def submit(request):
-        assert request.url.path == "/v1/odin/research"
+        assert request.url.path == "/v1/odin/research" + ("/bounded" if limited else "")
         payload = json.loads(request.content)
         assert payload["context"]["project"]["path"] == "Proof.lean"
         assert payload["context"]["source"] == "import Batteries\n"
+        if limited:
+            assert payload["max_parallel"] == 2 and payload["round_minutes"] == 15
+            if limited == "unsupported":
+                return httpx.Response(404)
         assert payload["teams"] == 3 and payload["mixed"] is False
         assert payload["retry_turns"] is True
         return httpx.Response(
@@ -110,8 +115,13 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged):
             "--teams",
             "3",
             "--retry-turns",
-        ],
+        ]
+        + (["--max-parallel", "2", "--round-minutes", "15"] if limited else []),
     )
+    if limited == "unsupported":
+        assert cli.main() == 1
+        assert "No unlimited study" in capsys.readouterr().err
+        return
     assert cli.main() == 0
     assert ("did not confirm turn recovery" in capsys.readouterr().err) == (
         not acknowledged
