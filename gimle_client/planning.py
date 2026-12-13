@@ -144,6 +144,9 @@ def plan(
         return {"graph": record["graph"]}
     if record.get("cancelled") or record.get("timed_out"):
         raise ValueError("This research round is closed. No planning call was made.")
+    remaining = record.get("usage", {}).get("remaining")
+    if remaining is not None:
+        max_attempts = min(max_attempts, remaining)
     objective = record["plan"].get("objective")
     if not objective or "reusable" not in record:
         raise ValueError(
@@ -199,6 +202,8 @@ def plan(
     if objective in offers:
         data = {"nodes": [{"theorem": "objective", "proposition": objective}]}
     else:
+        if not max_attempts:
+            raise ValueError("Study proof budget exhausted. No planning call was made.")
         slots = max_attempts // (2 if retry_failed or proof_order else 1)
         if not slots:
             raise ValueError(

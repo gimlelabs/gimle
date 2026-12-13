@@ -81,6 +81,20 @@ Glitnir runs separately and its checks count toward elapsed time. The deadline
 includes queueing and stops later rounds. Local agents may finish after the
 deadline, but Gimle rejects late results. Older servers reject bounded submissions.
 
+Add `--proof-budget 12` to share 12 proof attempts across all rounds,
+including any extensions. Values from 1 to 320 are supported. Each queued
+proof counts, including retries. Reusing verified results is free. Teams
+can continue taking notes after the last attempt. The planner respects the
+remaining budget when preparing a graph. Other teams can use attempts
+between preview and submission.
+
+With a compatible API, built-in research runners send numeric token counts
+alongside results when available. Claude Code input includes cache reads
+and writes. Codex input already includes cached tokens. Reported USD costs
+are estimates and may cover only some calls. Missing prices stay unknown.
+Local planning calls, lost assignments and older runners can leave gaps.
+View totals in **Study usage** or the study JSON. Provider spending can continue after proof attempts run out.
+
 Enable **Retry interrupted research turns once** when starting a problem,
 or add `--retry-turns` to `gimle odin research` with CLI v0.1.19 or later.
 Recovery is off by default. It applies to each round, including its final

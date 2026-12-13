@@ -184,7 +184,9 @@ def _agent_input(job: dict, codex: bool) -> bytes:
     return (lemma + "\n").encode()
 
 
-def _read_output(process: subprocess.Popen, stream, deadline: float) -> bytes:
+def _read_output(
+    process: subprocess.Popen, stream, deadline: float, limit: int = MAX_OUTPUT
+) -> bytes:
     data = bytearray()
     with selectors.DefaultSelector() as selector:
         selector.register(stream, selectors.EVENT_READ)
@@ -192,15 +194,72 @@ def _read_output(process: subprocess.Popen, stream, deadline: float) -> bytes:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not selector.select(remaining):
                 raise TimeoutError
-            chunk = os.read(stream.fileno(), min(4096, MAX_OUTPUT - len(data) + 1))
+            chunk = os.read(stream.fileno(), min(4096, limit - len(data) + 1))
             if not chunk:
                 break
             data.extend(chunk)
-            if len(data) > MAX_OUTPUT:
+            if len(data) > limit:
                 raise ValueError("Agent output exceeded limit")
     if process.wait(timeout=max(0, deadline - time.monotonic())):
         raise ValueError("Agent exited unsuccessfully")
     return bytes(data)
+
+
+def _provider_result(output: str, codex: bool, proof_job: bool) -> tuple[str, dict]:
+    """Discard tool events and extract only the answer and bounded numeric usage."""
+    cost = None
+    if codex:
+        answer = None
+        stats = None
+        completed = False
+        for line in output.split("\n"):
+            if not line.strip():
+                continue
+            if completed:
+                raise ValueError("Unexpected event after turn completion")
+            event = json.loads(line)
+            if (
+                event["type"] == "item.completed"
+                and event["item"]["type"] == "agent_message"
+            ):
+                answer = event["item"]["text"]
+            elif event["type"] == "turn.completed":
+                completed = True
+                stats = event.get("usage")
+            elif event["type"] == "turn.failed":
+                raise ValueError("Codex turn failed")
+        if not completed:
+            raise ValueError("Incomplete Codex turn")
+    else:
+        response = json.loads(output)
+        if response.get("is_error"):
+            raise ValueError("Claude turn failed")
+        answer = (
+            response["structured_output"]["proof"] if proof_job else response["result"]
+        )
+        stats = response.get("usage")
+        cost = response.get("total_cost_usd")
+    if not isinstance(answer, str) or len(answer.encode()) > MAX_OUTPUT:
+        raise ValueError("Invalid agent answer")
+    if not isinstance(stats, dict):
+        return answer, {}
+    counts = [stats.get("input_tokens"), stats.get("output_tokens")]
+    if not codex:
+        counts.extend(
+            [
+                stats.get("cache_read_input_tokens", 0),
+                stats.get("cache_creation_input_tokens", 0),
+            ]
+        )
+    if (
+        any(type(n) is not int or not 0 <= n <= 10**9 for n in counts)
+        or sum(counts) > 10**9
+    ):
+        return answer, {}
+    usage = {"input_tokens": sum(counts) - counts[1], "output_tokens": counts[1]}
+    if type(cost) in (float, int) and 0 <= cost <= 10**6:
+        usage["cost_usd"] = cost
+    return answer, {"usage": usage}
 
 
 def suggest(
@@ -211,6 +270,22 @@ def suggest(
     project_root: Path | None = None,
 ) -> dict:
     """Pass one assignment to a locally configured command, with no shell."""
+    metered = job.get("report_usage") and (
+        (codex and command[-1:] == ("-",))
+        or (
+            not codex
+            and (
+                "research" in job
+                and command[-2:] == ("--output-format", "text")
+                or job.get("proof_order")
+                and command[-len(PROOF_FORMAT) :] == PROOF_FORMAT
+            )
+        )
+    )
+    if metered and codex:
+        command = (*command[:-1], "--json", command[-1])
+    elif metered and "research" in job:
+        command = (*command[:-1], "json")
     environment = {
         key: value for key, value in os.environ.items() if not key.startswith("GIMLE_")
     }
@@ -254,6 +329,7 @@ def suggest(
                         process.stdout,
                         time.monotonic()
                         + job.get("attempt_timeout_seconds", AGENT_TIMEOUT),
+                        2**20 if metered else MAX_OUTPUT,
                     )
                 except BaseException:
                     with suppress(ProcessLookupError):
@@ -268,7 +344,14 @@ def suggest(
         proof = output.decode().replace("\r\n", "\n").rstrip()
     except UnicodeError:
         return {"failure": "agent_error"}
-    if job.get("proof_order") and not codex:
+    metrics = {}
+    if metered:
+        try:
+            proof, metrics = _provider_result(proof, codex, "research" not in job)
+            proof = proof.replace("\r\n", "\n").rstrip()
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            return {"failure": "agent_error"}
+    elif job.get("proof_order") and not codex:
         try:
             response = json.loads(proof)
             proof = response["structured_output"]["proof"]
@@ -282,14 +365,17 @@ def suggest(
         or (not memory and "planning" not in job and len(proof) > 8000)
         or any(char in proof for char in "\x00\r")
     ):
-        return {"failure": "no_proof"}
+        return {"failure": "no_proof", **metrics}
     if "research" in job:
-        return _report(
-            job["research"]["phase"],
-            proof,
-            memory=memory,
+        return (
+            _report(
+                job["research"]["phase"],
+                proof,
+                memory=memory,
+            )
+            | metrics
         )
-    return {"proof": proof}
+    return {"proof": proof, **metrics}
 
 
 def _report(phase: str, output: str, *, memory: bool = False) -> dict:
@@ -483,6 +569,7 @@ def run_once(
             report = {"failure": "project_mismatch"}
         if "failure" in report:
             report = {
+                **({"usage": report["usage"]} if "usage" in report else {}),
                 "failed": True,
                 "notes": agent + " research step failed (" + report["failure"] + ").",
             }
@@ -535,10 +622,11 @@ def run_once(
                 _project_root(job, projects)
             except (OSError, ValueError):
                 attempts = {name: {"failure": "project_changed"} for name in selected}
+    usage = attempts[selected[0]].pop("usage", None) if len(selected) == 1 else None
     _post(
         client,
         f"/v1/odin/runner/{job['id']}/complete",
-        {"lease": lease, "attempts": attempts},
+        {"lease": lease, "attempts": attempts, **({"usage": usage} if usage else {})},
         deadline=deadline,
     )
     return True

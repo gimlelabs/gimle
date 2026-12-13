@@ -456,7 +456,7 @@ def test_impossible_budget_and_bound_order(monkeypatch):
             planning.plan(client, {}, uuid4(), 4, True, proof_order="adaptive")
 
 
-@pytest.mark.parametrize("reason", ["cancelled", "timed_out"])
+@pytest.mark.parametrize("reason", ["cancelled", "timed_out", "usage"])
 def test_closed_study_never_plans(reason, monkeypatch):
     """Do not spend a planning call on closed research."""
 
@@ -465,7 +465,7 @@ def test_closed_study_never_plans(reason, monkeypatch):
         return httpx.Response(
             200,
             json={
-                reason: True,
+                reason: {"remaining": 0} if reason == "usage" else True,
                 "graph": [],
                 "problem": "test",
                 "plan": {"objective": "True"},
@@ -480,6 +480,6 @@ def test_closed_study_never_plans(reason, monkeypatch):
         httpx.Client(
             base_url="https://test.local", transport=httpx.MockTransport(read)
         ) as client,
-        pytest.raises(ValueError, match="closed"),
+        pytest.raises(ValueError, match="closed|exhausted"),
     ):
         planning.plan(client, {}, uuid4(), 3, False)
