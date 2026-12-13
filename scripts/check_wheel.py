@@ -30,6 +30,7 @@ def main() -> None:
             "odin_runner",
             "planning",
             "protocol",
+            "publication",
         )
     }
     expected.update(
