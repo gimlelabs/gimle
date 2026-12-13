@@ -187,6 +187,13 @@ def main() -> int:
         metavar="1–120",
         help="Stop research if a round exceeds this many minutes, including waiting and verification.",
     )
+    research.add_argument(
+        "--proof-budget",
+        type=int,
+        choices=range(1, 321),
+        metavar="1–320",
+        help="Cap queued proofs including retries across all rounds. Notebook turns continue.",
+    )
     research.add_argument("--rounds", type=int, default=1, choices=range(1, 21))
     research.add_argument(
         "--mixed",
@@ -323,13 +330,19 @@ def main() -> int:
                     limits = {
                         name: value
                         for name, value in (
+                            ("proof_budget", args.proof_budget),
                             ("max_parallel", args.max_parallel),
                             ("round_minutes", args.round_minutes),
                         )
                         if value is not None
                     }
+                    route = "/v1/odin/research"
+                    if args.proof_budget is not None:
+                        route += "/budgeted"
+                    elif limits:
+                        route += "/bounded"
                     response = client.post(
-                        "/v1/odin/research/bounded" if limits else "/v1/odin/research",
+                        route,
                         headers=headers,
                         json={
                             "request_id": str(request_id),
@@ -408,10 +421,10 @@ def main() -> int:
                 result = response.json()
             print(json.dumps(result))
     except httpx.HTTPStatusError as error:
-        if (
-            error.response.status_code in {404, 405}
-            and error.request.url.path == "/v1/odin/research/bounded"
-        ):
+        if error.response.status_code in {404, 405} and error.request.url.path in {
+            "/v1/odin/research/bounded",
+            "/v1/odin/research/budgeted",
+        }:
             print(
                 "Research limits require a newer Gimle API. No unlimited study was submitted.",
                 file=sys.stderr,

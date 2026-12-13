@@ -59,7 +59,7 @@ def test_research_runner(tmp_path, mixed, memory):
         )
 
 
-@pytest.mark.parametrize("limited", [False, True, "unsupported"])
+@pytest.mark.parametrize("limited", [False, True, "unsupported", "budget"])
 @pytest.mark.parametrize("acknowledged", [False, True])
 def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limited):
     """Submit the saved project to Research with the same binding as Prover."""
@@ -75,11 +75,15 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
     source.write_text("import Batteries\n")
 
     def submit(request):
-        assert request.url.path == "/v1/odin/research" + ("/bounded" if limited else "")
+        assert request.url.path == "/v1/odin/research" + (
+            "/budgeted" if limited == "budget" else "/bounded" if limited else ""
+        )
         payload = json.loads(request.content)
         assert payload["context"]["project"]["path"] == "Proof.lean"
         assert payload["context"]["source"] == "import Batteries\n"
         if limited:
+            if limited == "budget":
+                assert payload["proof_budget"] == 7
             assert payload["max_parallel"] == 2 and payload["round_minutes"] == 15
             if limited == "unsupported":
                 return httpx.Response(404)
@@ -116,7 +120,8 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
             "3",
             "--retry-turns",
         ]
-        + (["--max-parallel", "2", "--round-minutes", "15"] if limited else []),
+        + (["--max-parallel", "2", "--round-minutes", "15"] if limited else [])
+        + (["--proof-budget", "7"] if limited == "budget" else []),
     )
     if limited == "unsupported":
         assert cli.main() == 1
@@ -270,3 +275,83 @@ def test_solved_review_is_notes_only(phase):
     assert "already verified" in prompt
     assert "propose it verbatim" not in prompt
     assert "propose one relevant" not in prompt
+
+
+@pytest.mark.parametrize("codex", [True, False])
+def test_reported_usage(tmp_path, codex):
+    """Only numeric provider usage travels with the final answer."""
+    import sys
+
+    import httpx
+
+    from gimle_client.odin_runner import run_once
+
+    text = "result"
+    stats = {"input_tokens": 11, "output_tokens": 4}
+    if codex:
+        lines = [
+            {"type": "item.completed", "item": {"type": "agent_message", "text": text}},
+            {"type": "turn.completed", "usage": stats},
+        ]
+        output = "\n".join(map(json.dumps, lines))
+    else:
+        output = json.dumps(
+            {
+                "result": text,
+                "usage": dict(stats, cache_read_input_tokens=2),
+                "total_cost_usd": 0.012,
+            }
+        )
+    script = tmp_path / "agent.py"
+    script.write_text(f"print({output!r})")
+    command = (
+        sys.executable,
+        str(script),
+        *(("-",) if codex else ("--output-format", "text")),
+    )
+    job = {
+        "report_usage": True,
+        "research": {"team": "A", "phase": "explore", "problem": "True"},
+    }
+    job["research"]["agent"] = "Codex" if codex else "Claude Code"
+    result = {}
+
+    def transport(request):
+        data = json.loads(request.content)
+        if request.url.path.endswith("/claim"):
+            return httpx.Response(200, json=job | {"id": "job", "lease": data["lease"]})
+        assert request.url.path == "/v1/odin/research/job/complete"
+        result.update(data)
+        return httpx.Response(200, json={})
+
+    with httpx.Client(
+        base_url="https://test.local", transport=httpx.MockTransport(transport)
+    ) as client:
+        assert run_once(
+            client,
+            {"Codex": command},
+            use_codex=True,
+            research=True,
+            claude_command=command if not codex else None,
+        )
+    assert result["notes"] == "result"
+    assert result["usage"] == (
+        stats if codex else dict(stats, input_tokens=13, cost_usd=0.012)
+    )
+
+
+def test_terminal_usage():
+    """Only final successful turns are usable, even if a diagnostic was emitted."""
+    from gimle_client.odin_runner import _provider_result
+
+    event = json.dumps(
+        {
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": "a\u2028b"},
+        },
+        ensure_ascii=False,
+    )
+    with pytest.raises(ValueError):
+        _provider_result(event, True, False)
+    stream = '{"type":"error"}\n' + event + '\n{"type":"turn.completed"}'
+    assert _provider_result(stream, True, False) == ("a\u2028b", {})
