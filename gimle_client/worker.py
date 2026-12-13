@@ -335,6 +335,22 @@ def run_once(client: httpx.Client, projects: dict[str, Path] | None = None) -> b
             response = client.post(
                 f"/v1/glitnir/worker/{job['id']}/complete", json=body
             )
+            if response.status_code in (404, 409):
+                try:
+                    error = response.json()
+                except ValueError:
+                    error = None
+                if (
+                    response.status_code == 404 and error == {"detail": "Unknown lease"}
+                ) or (
+                    response.status_code == 409
+                    and error == {"detail": "Lease is no longer active"}
+                ):
+                    print(
+                        "Glitnir assignment expired. Discarding late result.",
+                        file=sys.stderr,
+                    )
+                    return False
             response.raise_for_status()
             return True
         except httpx.TransportError:
