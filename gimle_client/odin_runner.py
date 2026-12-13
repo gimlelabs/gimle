@@ -518,6 +518,7 @@ def run_once(
     use_codex: bool = False,
     projects: dict[str, Path] | None = None,
     research: bool = False,
+    auto_plan: bool = False,
     claude_command: tuple[str, ...] | None = None,
     claude_proofs: tuple[str, ...] | None = None,
 ) -> bool:
@@ -537,6 +538,7 @@ def run_once(
                 {
                     "research": True,
                     "research_v2": True,
+                    **({"auto_plan": True} if auto_plan else {}),
                     "claude_research": claude_command is not None,
                 }
                 if research and use_codex
@@ -550,6 +552,19 @@ def run_once(
         return False
     if job["lease"] != lease:
         raise ValueError("Odin response did not bind the runner lease")
+    if "planning" in job:
+        from .planning import planning_report
+
+        if not (auto_plan and research and use_codex and "Codex" in agents):
+            raise ValueError("Planning requires --auto-plan --research --codex")
+        report = planning_report(job["planning"])
+        _post(
+            client,
+            f"/v1/odin/research/{job['id']}/complete",
+            {"lease": lease, **report},
+            deadline=deadline,
+        )
+        return True
     if "research" in job:
         if not research or not use_codex:
             raise ValueError("Research requires --research and --codex")
@@ -656,6 +671,11 @@ def main() -> int:
         help="Offer a trusted, prepared Lake checkout",
     )
     parser.add_argument(
+        "--auto-plan",
+        action="store_true",
+        help="Allow Codex to plan budgeted research rounds, including authorized comparison text",
+    )
+    parser.add_argument(
         "--research",
         action="store_true",
         help="Allow fresh Codex sessions for Odin Research",
@@ -691,6 +711,8 @@ def main() -> int:
             "--strict-mcp-config",
             "--no-session-persistence",
         )
+    if args.auto_plan and not args.research:
+        parser.error("--auto-plan requires --research and --codex")
     if args.research and not args.codex:
         parser.error("--research requires --codex")
     try:
@@ -746,6 +768,7 @@ def main() -> int:
                         use_codex=args.codex,
                         projects=projects,
                         research=args.research,
+                        auto_plan=args.auto_plan,
                         claude_command=claude_command + ("--output-format", "text")
                         if args.claude_research
                         else None,

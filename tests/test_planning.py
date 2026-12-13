@@ -699,3 +699,89 @@ def test_follow_cli(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert json.loads(captured.out)["submitted"] == [study]
     assert "Submitted graph" in captured.err
+
+
+@pytest.mark.parametrize("mode", ["normal", "invalid", "disabled", "reuse"])
+def test_runner_plans(monkeypatch, mode):
+    """Plan with the runner lease alone and avoid leaking extraneous snapshots."""
+    run = str(uuid4())
+    step = str(uuid4())
+
+    def respond(request):
+        data = json.loads(request.content)
+        if request.url.path.endswith("/claim"):
+            assert bool(data.get("auto_plan")) == (mode != "disabled")
+            return httpx.Response(
+                200,
+                json={
+                    "lease": data["lease"],
+                    "id": step,
+                    "planning": {
+                        "problem": "test",
+                        "plan": {"objective": "True"},
+                        "usage": {"remaining": 1},
+                        "reusable": [
+                            {
+                                "proposition": "True" if mode == "reuse" else "1 = 1",
+                                "run": run,
+                            }
+                        ],
+                        "notebooks": "private",
+                        "previous_round": {
+                            "goals": [],
+                            "comparison": "feedback",
+                            "notebook": "private",
+                        },
+                    },
+                },
+            )
+        assert request.url.path == f"/v1/odin/research/{step}/complete"
+        if mode == "invalid":
+            assert data["failed"] and "graph" not in data
+        elif mode == "reuse":
+            assert data["graph"]["nodes"][0]["reuse_run"] == run
+        else:
+            assert data["graph"]["nodes"][0]["proposition"] == "True"
+            assert data["usage"]["input_tokens"] == 10
+        return httpx.Response(200, json={"state": "completed"})
+
+    def generate(command, job, **kw):
+        assert mode in ("normal", "invalid") and job["report_usage"]
+        assert job["planning"]["max_new_goals"] == 1
+        assert "feedback" in str(job) and "private" not in str(job)
+        return {
+            "proof": "oops"
+            if mode == "invalid"
+            else json.dumps({"nodes": [{"theorem": "result", "proposition": "True"}]}),
+            "usage": {"input_tokens": 10, "output_tokens": 2},
+        }
+
+    monkeypatch.setattr(odin_runner, "suggest", generate)
+    monkeypatch.setattr(odin_runner, "codex_command", lambda **kw: ("test",))
+    with httpx.Client(
+        base_url="https://test.local", transport=httpx.MockTransport(respond)
+    ) as client:
+
+        def run_one():
+            return odin_runner.run_once(
+                client,
+                {"Codex": ("test",)},
+                use_codex=True,
+                research=True,
+                auto_plan=mode != "disabled",
+            )
+
+        if mode == "disabled":
+            with pytest.raises(ValueError):
+                run_one()
+        else:
+            assert run_one()
+
+
+@pytest.mark.parametrize("status", ["Planning", "Waiting for planner"])
+def test_pending_runner_blocks_local_call(status):
+    """Do not pay twice when a runner assignment is pending."""
+    with httpx.Client() as client, pytest.raises(ValueError, match="--auto-plan"):
+        planning.plan(
+            client, {}, uuid4(), 4, False, snapshot={"planning_status": status}
+        )

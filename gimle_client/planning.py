@@ -106,6 +106,95 @@ def _check_budget(nodes: list[dict], maximum: int) -> None:
         )
 
 
+def _generate(
+    problem: str,
+    objective: str,
+    offers: dict[str, str],
+    limit: int,
+    max_attempts: int,
+    retry_failed: bool,
+    proof_order: str | None,
+    feedback: dict | None,
+    metrics: dict | None = None,
+) -> dict:
+    """Build the same checked graph for a local preview or a leased planner."""
+    if objective in offers:
+        data = {"nodes": [{"theorem": "objective", "proposition": objective}]}
+    else:
+        if not max_attempts:
+            raise ValueError("Study proof budget exhausted. No planning call was made.")
+        slots = max_attempts // (2 if retry_failed or proof_order else 1)
+        if not slots:
+            raise ValueError(
+                "The proof budget must cover two attempts for a new goal with recovery."
+            )
+        task = {
+            "problem": problem,
+            "objective": objective,
+            "verified": list(offers),
+            "max_nodes": limit,
+            "max_new_goals": min(slots, limit),
+        }
+        if feedback:
+            task["previous_round"] = feedback
+        response = odin_runner.suggest(
+            odin_runner.codex_command(planning=True),
+            {
+                "planning": task,
+                **({"report_usage": True} if metrics is not None else {}),
+            },
+            codex=True,
+        )
+        if metrics is not None and "usage" in response:
+            metrics["usage"] = response["usage"]
+        try:
+            data = json.loads(response["proof"])
+        except (KeyError, ValueError, RecursionError) as error:
+            raise ValueError("Codex did not return a proof plan.") from error
+    try:
+        graph = validate_graph(
+            data, objective, limit, offers, retry_failed, proof_order
+        )
+    except ValueError as error:
+        raise ValueError("Invalid proof plan. Nothing was submitted.") from error
+    _check_budget(graph["nodes"], max_attempts)
+    return graph
+
+
+def planning_report(snapshot: dict) -> dict:
+    """Turn a scoped assignment into a graph without using an owner API key."""
+    metrics: dict = {}
+    try:
+        remaining = snapshot["usage"]["remaining"]
+        if type(remaining) is not int or remaining <= 0:
+            raise ValueError("Missing proof budget")
+        offers = {item["proposition"]: item["run"] for item in snapshot["reusable"]}
+        previous = snapshot.get("previous_round")
+        feedback = None
+        if previous:
+            feedback = {"goals": _outcomes(previous["goals"])}
+            if "comparison" in previous:
+                feedback["comparison"] = previous["comparison"]
+        graph = _generate(
+            snapshot["problem"],
+            snapshot["plan"]["objective"],
+            offers,
+            4,
+            min(remaining, 4),
+            False,
+            None,
+            feedback,
+            metrics,
+        )
+    except (ValueError, KeyError, TypeError, OSError):
+        return {
+            "notes": "Codex could not prepare a valid plan.",
+            "failed": True,
+            **metrics,
+        }
+    return {"notes": "Proof plan submitted.", "graph": graph, **metrics}
+
+
 def plan(
     client: httpx.Client,
     headers: dict[str, str],
@@ -135,6 +224,10 @@ def plan(
         if snapshot is not None
         else client.get(path, headers=headers).raise_for_status().json()
     )
+    if record.get("planning_status") in ("Planning", "Waiting for planner"):
+        raise ValueError(
+            "A runner plan is pending. Use gimle-odin --codex --research --auto-plan."
+        )
     if record.get("graph"):
         _check_budget(record["graph"], max_attempts)
         allowed = (
@@ -208,39 +301,16 @@ def plan(
             .raise_for_status()
             .json()
         )
-    if objective in offers:
-        data = {"nodes": [{"theorem": "objective", "proposition": objective}]}
-    else:
-        if not max_attempts:
-            raise ValueError("Study proof budget exhausted. No planning call was made.")
-        slots = max_attempts // (2 if retry_failed or proof_order else 1)
-        if not slots:
-            raise ValueError(
-                "The proof budget must cover two attempts for a new goal with recovery."
-            )
-        task = {
-            "problem": record["problem"],
-            "objective": objective,
-            "verified": list(offers),
-            "max_nodes": limit,
-            "max_new_goals": min(slots, limit),
-        }
-        if feedback:
-            task["previous_round"] = feedback
-        response = odin_runner.suggest(
-            odin_runner.codex_command(planning=True), {"planning": task}, codex=True
-        )
-        try:
-            data = json.loads(response["proof"])
-        except (KeyError, ValueError, RecursionError) as error:
-            raise ValueError("Codex did not return a proof plan.") from error
-    try:
-        graph = validate_graph(
-            data, objective, limit, offers, retry_failed, proof_order
-        )
-    except ValueError as error:
-        raise ValueError("Invalid proof plan. Nothing was submitted.") from error
-    _check_budget(graph["nodes"], max_attempts)
+    graph = _generate(
+        record.get("problem", ""),
+        objective,
+        offers,
+        limit,
+        max_attempts,
+        retry_failed,
+        proof_order,
+        feedback,
+    )
     if not submit:
         return graph
     return (
@@ -250,14 +320,16 @@ def plan(
     )
 
 
+def _outcomes(nodes: list[dict]) -> list[dict]:
+    """Only share propositions and statuses with the planning agent."""
+    return [
+        {"proposition": node["proposition"], "status": node["status"]} for node in nodes
+    ]
+
+
 def _round_feedback(record: dict, share: bool) -> dict:
     """Only share scheduled outcomes and explicitly authorized comparison text."""
-    result = {
-        "goals": [
-            {"proposition": node["proposition"], "status": node["status"]}
-            for node in record["graph"]
-        ]
-    }
+    result = {"goals": _outcomes(record["graph"])}
     comparison = record["steps"][-1]
     if (
         share
