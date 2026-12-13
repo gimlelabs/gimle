@@ -214,6 +214,13 @@ def main() -> int:
         help="Override the timeout for each selected agent.",
     )
     odin.add_parser("get").add_argument("job", type=UUID)
+    report = odin.add_parser(
+        "report", help="Save an offline interactive proof graph for one research round"
+    )
+    report.add_argument("study", type=UUID)
+    report.add_argument(
+        "--output", type=Path, required=True, help="New HTML file for the report"
+    )
     export = odin.add_parser(
         "export", help="Export a verified study objective as a new Lake project"
     )
@@ -340,6 +347,44 @@ def main() -> int:
                         print(error, file=sys.stderr)
                         return 1
                     print(json.dumps(result))
+                    return 0
+                if args.operation == "report":
+                    from .report import render_report
+
+                    if args.output.suffix.lower() != ".html":
+                        print("Choose a new .html file.", file=sys.stderr)
+                        return 1
+                    response = client.get(
+                        f"/v1/odin/research/{args.study}", headers=headers
+                    )
+                    response.raise_for_status()
+                    try:
+                        data = response.json()
+                        if data["id"] != str(args.study):
+                            raise ValueError("Unexpected study")
+                        html = render_report(data)
+                    except (KeyError, AttributeError, TypeError, ValueError):
+                        print(
+                            "Invalid research graph. Check the study and API version.",
+                            file=sys.stderr,
+                        )
+                        return 1
+                    with open(
+                        args.output,
+                        "x",
+                        encoding="utf-8",
+                        opener=lambda path, flags: os.open(path, flags, 0o600),
+                    ) as output:
+                        output.write(html)
+                    print(
+                        json.dumps(
+                            {
+                                "file": str(args.output),
+                                "study": str(args.study),
+                                "round": data["round"],
+                            }
+                        )
+                    )
                     return 0
                 if args.operation == "export":
                     from .publication import export_project

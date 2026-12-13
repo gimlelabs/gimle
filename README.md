@@ -207,6 +207,19 @@ information or conjectures. Review it before sharing. Private team steps and
 owner instructions are never pulled in separately. The export only writes
 local files.
 
+## Explore a research round offline
+
+Run `gimle odin report STUDY --output report.html` with your study ID and
+open the new file in a browser. Select a goal to highlight its prerequisites.
+Follow **Requires** or **Used by** to navigate the plan. Arrows represent
+scheduled dependencies. They do not establish which lemmas a Lean proof used.
+
+The snapshot records Odin's status at export time. Consult the original Glitnir
+receipts for verification. The file includes theorem names, formal statements,
+the objective and study and run IDs. Review these before sharing. It omits
+team notes, the informal question, credentials and proof source. It makes no
+network requests. Choose a new filename to capture a later snapshot.
+
 ## Reuse verified lemmas in a Lake project
 
 Find the Glitnir check IDs under `attempts[].check_id` in

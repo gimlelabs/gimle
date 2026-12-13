@@ -31,8 +31,10 @@ def main() -> None:
             "planning",
             "protocol",
             "publication",
+            "report",
         )
     }
+    expected.add("gimle_client/report.html")
     expected.update(
         f"{prefix}.dist-info/{name}"
         for name in (
