@@ -188,6 +188,25 @@ or explicitly vendor direct subdirectories with their own `lakefile.toml`.
 Projects needing generated files, native libraries or other build assets
 may require additional manual packaging.
 
+### Read the result in Glitnir
+
+Add `--notebook` to place Glitnir Markdown cells around the original proof.
+
+```sh
+gimle odin export "$STUDY" --notebook --project-root . --output ../notebook
+```
+
+Open the output directory in VS Code and select `GimleResult.lean` in
+Glitnir Notebooks. The notebook shows the objective, any direct prerequisites
+recorded for the selected run in this round, the proof and how to check it.
+The receipt still refers to the original candidate. Recheck the new file.
+
+To include the original research question and this round's completed shared
+comparison, also pass `--include-discussion`. This text can contain sensitive
+information or conjectures. Review it before sharing. Private team steps and
+owner instructions are never pulled in separately. The export only writes
+local files.
+
 ## Reuse verified lemmas in a Lake project
 
 Find the Glitnir check IDs under `attempts[].check_id` in

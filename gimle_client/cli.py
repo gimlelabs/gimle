@@ -219,6 +219,17 @@ def main() -> int:
     )
     export.add_argument("study", type=UUID)
     export.add_argument(
+        "--notebook",
+        action="store_true",
+        help="Format GimleResult.lean as a Glitnir notebook",
+    )
+    export.add_argument(
+        "--include-discussion",
+        dest="discussion",
+        action="store_true",
+        help="Include the original problem and this round's shared comparison in the notebook. Review before sharing.",
+    )
+    export.add_argument(
         "--output", type=Path, required=True, help="New directory for the project"
     )
     export.add_argument(
@@ -342,6 +353,8 @@ def main() -> int:
                             args.output,
                             vendor=args.vendor,
                             include=args.include,
+                            notebook=args.notebook,
+                            discussion=args.discussion,
                         )
                     except ValueError as error:
                         print(error, file=sys.stderr)

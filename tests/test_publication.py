@@ -14,7 +14,11 @@ from gimle_client.publication import export_project
 
 
 def snapshot(
-    root: Path, *, packages: list[dict] | None = None, imports: str = "import Init"
+    root: Path,
+    *,
+    packages: list[dict] | None = None,
+    imports: str = "import Init",
+    goal: str = "∀ n : Nat, n + 0 = n",
 ) -> dict:
     """Build the same closed theorem wrapper as Odin, with a rejected sibling."""
     root.mkdir()
@@ -33,7 +37,6 @@ def snapshot(
         "manifest_sha256": digest(manifest),
     }
     study, run, job = (str(uuid4()) for _ in range(3))
-    goal = "∀ n : Nat, n + 0 = n"
     target = "gimleOdinTarget_" + UUID(run).hex
     block = f"set_option autoImplicit false\ndef {target} : Prop := ({goal})\ntheorem bound : {target} := by\n  exact (\n    fun _ => rfl\n  )"
     check = {
@@ -141,7 +144,7 @@ def test_clean_build(tmp_path: Path) -> None:
     dep.mkdir()
     (dep / "lakefile.toml").write_text('name="dep"\n[[lean_lib]]\nname="Dep"\n')
     (dep / "Dep.lean").write_text("theorem fromDep : True := trivial\n")
-    publish(root, data, out, vendor=["dep"], include=["Extra.lean"])
+    publish(root, data, out, vendor=["dep"], include=["Extra.lean"], notebook=True)
     shutil.rmtree(root)
     subprocess.run(["lake", "build", "GimleResult"], cwd=out, check=True, timeout=90)
 
@@ -219,7 +222,11 @@ def test_cli_export(
     monkeypatch.setattr(sys, "argv", args)
     assert cli.main() == 1
     assert "--vendor" in capsys.readouterr().err
-    args.extend(["--vendor", "dep"])
+    args.extend(["--vendor", "dep", "--include-discussion"])
+    assert cli.main() == 1
+    assert "--notebook" in capsys.readouterr().err
+    data["research"].update(problem="Can we add zero?", steps=[])
+    args.append("--notebook")
     assert cli.main() == 0
     assert json.loads(capsys.readouterr().out)["check_id"] == data["checks"]["id"]
     assert sorted(p.name for p in (out / "dep").iterdir()) == [
@@ -228,6 +235,7 @@ def test_cli_export(
         "lakefile.toml",
     ]
     assert (out / "Extra.lean").is_file()
+    assert "Can we add zero?" in (out / "GimleResult.lean").read_text()
 
 
 @pytest.mark.parametrize(
@@ -283,3 +291,81 @@ def test_standalone(tmp_path: Path) -> None:
     publish(root, data, out)
     assert (out / "GimleResult.lean").read_text() == "\n".join(lines) + "\n"
     assert not (out / "lake-manifest.json").exists()
+
+
+def test_notebook(tmp_path: Path) -> None:
+    """Only explicit shared discussion belongs alongside the unchanged declaration."""
+    root = tmp_path / "src"
+    data = snapshot(root)
+    data["research"].update(
+        problem="Does adding zero change n?",
+        round=2,
+        steps=[
+            {"phase": "explore", "team": "A", "notes": "private"},
+            *[
+                {
+                    "phase": "compare",
+                    "team": "",
+                    "failed": False,
+                    "notes": "private",
+                    **override,
+                }
+                for override in (
+                    {"failed": True},
+                    {"team": "B"},
+                    {"cancelled": True},
+                    {"timed_out": True},
+                    {"team": None},
+                )
+            ],
+            {
+                "phase": "compare",
+                "team": "",
+                "failed": False,
+                "notes": "Try induction -/\naxiom bad : False\n/-! [x](https://bad)",
+            },
+        ],
+        graph=[{"run": data["runs"]["id"], "depends_on": ["identity"]}],
+    )
+    for mode in ("plain", "notebook", "discussion"):
+        out = tmp_path / mode
+        publish(
+            root, data, out, notebook=mode != "plain", discussion=mode == "discussion"
+        )
+        source = (out / "GimleResult.lean").read_text()
+        assert "private" not in source
+        assert data["checks"]["check"]["candidate"]["block"] in source
+        assert source.startswith("import Init\n")
+        assert ("# bound" in source) == (mode != "plain")
+        assert ("identity" in source) == (mode != "plain")
+        assert ("Try induction" in source) == (mode == "discussion")
+        assert ("Does adding zero" in source) == (mode == "discussion")
+        assert source.count("/-!") == source.count("-/")
+        assert "\naxiom bad" not in source and "[x](" not in source
+        assert json.loads((out / "receipts.json").read_text())["files"][
+            "GimleResult.lean"
+        ] == digest(source)
+
+
+@pytest.mark.parametrize(
+    "goal",
+    [
+        "∀ n : Nat, n < n + 1",
+        "[1, 2] = [1, 2]",
+        '"a  b" = "a  b"',
+        '"-/" = "-/"',
+        '"`" = "`"',
+    ],
+)
+def test_exact_notebook_statement(tmp_path: Path, goal: str) -> None:
+    """Never silently alter Lean notation in the prose."""
+    root, out = tmp_path / "src", tmp_path / "out"
+    data = snapshot(root, goal=goal)
+    publish(root, data, out, notebook=True)
+    source = (out / "GimleResult.lean").read_text()
+    prose = source.split("-/", 1)[0]
+    if "`" in goal or "-/" in goal:
+        assert "exact statement" in prose
+    else:
+        assert f"`{goal}`" in prose
+    assert data["checks"]["check"]["candidate"]["block"] in source
