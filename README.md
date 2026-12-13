@@ -143,6 +143,51 @@ references or open questions. Other teams can read shared comparison entries
 in later rounds. Only Glitnir can verify the exact Lean statement. Older
 services continue to receive the original notes and review format.
 
+## Export a verified Odin Research objective
+
+Use the ID of the round that reached the exact Lean objective. From the
+matching project checkout, with your API URL and key configured, run
+
+```sh
+gimle odin export "$STUDY" --project-root . --output ../proof-export
+```
+
+For a local Batteries dependency in the directory `batteries`, add
+`--vendor batteries`. To include local imports, add `--include Extra.lean`
+for each required source, including indirect imports. Keep their library
+targets in the Lake configuration. Choose a new output directory each time.
+
+The export contains the checked declaration in `GimleResult.lean`, including
+any prerequisite proofs composed by Odin. It includes a pinned Lean toolchain,
+Lake files, and `receipts.json` with the study, run and check IDs, original
+candidate receipt and SHA-256 hashes of the build inputs. Team notebooks
+and the remainder of the submitted file stay behind unless you explicitly
+include that file. No agent or build runs during export.
+
+Review the output before sharing or building. The checked prefix includes
+comments. Lake settings and manifests may contain private information.
+Vendoring copies all non-hidden Lean files under that dependency, including
+tests, excluding nested Lake projects, along with Lake configuration, toolchain files and LICENSE or
+LICENSE.md. Check redistribution rights and inspect code and dependencies.
+On a separate machine with Elan installed, run
+
+```sh
+cd proof-export
+lake build GimleResult
+lake env lean GimleResult.lean
+```
+
+The receipt applies to the original candidate. A clean build tests whether
+the exported package reproduces it. Run Glitnir on the exported file for a
+fresh verification. For intermediate lemmas, use `gimle odin library`.
+
+This first version supports standalone objectives and root-level
+`lakefile.toml` projects with the insertion point immediately after imports.
+Use Git dependencies locked to full revisions (network access may be needed)
+or explicitly vendor direct subdirectories with their own `lakefile.toml`.
+Projects needing generated files, native libraries or other build assets
+may require additional manual packaging.
+
 ## Reuse verified lemmas in a Lake project
 
 Find the Glitnir check IDs under `attempts[].check_id` in

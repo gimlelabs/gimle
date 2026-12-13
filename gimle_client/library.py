@@ -58,6 +58,13 @@ class Record(BaseModel):
     receipt: Receipt
 
 
+def permitted_axioms(receipt: Receipt) -> bool:
+    """Match the research service's standard Lean axiom policy."""
+    return receipt.axioms is not None and set(receipt.axioms).issubset(
+        {"propext", "Classical.choice", "Quot.sound"}
+    )
+
+
 def _module(record: Record, root: Path) -> str:
     """Materialize only the checked prefix and declaration, never the trailing file."""
     check = record.check
@@ -71,10 +78,7 @@ def _module(record: Record, root: Path) -> str:
         or receipt.theorem != candidate.theorem
         or not receipt.proposition_sha256
         or not receipt.environment_sha256
-        or receipt.axioms is None
-        or not set(receipt.axioms).issubset(
-            {"propext", "Classical.choice", "Quot.sound"}
-        )
+        or not permitted_axioms(receipt)
         or receipt.source_sha256 != digest(record.source)
         or receipt.check_sha256 != digest(check.model_dump_json(exclude_none=True))
     ):

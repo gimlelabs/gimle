@@ -214,6 +214,29 @@ def main() -> int:
         help="Override the timeout for each selected agent.",
     )
     odin.add_parser("get").add_argument("job", type=UUID)
+    export = odin.add_parser(
+        "export", help="Export a verified study objective as a new Lake project"
+    )
+    export.add_argument("study", type=UUID)
+    export.add_argument(
+        "--output", type=Path, required=True, help="New directory for the project"
+    )
+    export.add_argument(
+        "--project-root",
+        type=Path,
+        default=Path("."),
+        help="Original matching Lake checkout (default: current directory)",
+    )
+    export.add_argument(
+        "--include",
+        action="append",
+        help="Include a reviewed local Lean source path relative to the project. Repeat for each file.",
+    )
+    export.add_argument(
+        "--vendor",
+        action="append",
+        help="Copy Lean sources and configuration from a local dependency directory. Repeat for each dependency.",
+    )
     library = odin.add_parser(
         "library", help="Export checked Glitnir candidate IDs as Lean modules"
     )
@@ -301,6 +324,24 @@ def main() -> int:
                             args.retry_failed,
                             args.proof_order,
                             args.max_attempts,
+                        )
+                    except ValueError as error:
+                        print(error, file=sys.stderr)
+                        return 1
+                    print(json.dumps(result))
+                    return 0
+                if args.operation == "export":
+                    from .publication import export_project
+
+                    try:
+                        result = export_project(
+                            client,
+                            key,
+                            args.study,
+                            args.project_root,
+                            args.output,
+                            vendor=args.vendor,
+                            include=args.include,
                         )
                     except ValueError as error:
                         print(error, file=sys.stderr)
