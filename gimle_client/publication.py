@@ -14,7 +14,13 @@ from .protocol import TOOLCHAIN, digest, validate_project_path
 
 
 def _objective(
-    client: httpx.Client, key: str, study: UUID, root: Path
+    client: httpx.Client,
+    key: str,
+    study: UUID,
+    root: Path,
+    *,
+    notebook: bool,
+    discussion: bool,
 ) -> tuple[str, dict]:
     """Bind the study objective to its original Odin target and Glitnir check."""
 
@@ -65,7 +71,7 @@ def _objective(
                 header
             ):
                 raise ValueError("Unexpected Odin objective declaration.")
-            return source, {
+            index = {
                 "study": str(study),
                 "run": str(run_id),
                 "check_id": str(job),
@@ -74,7 +80,82 @@ def _objective(
                 "project": data["project"],
                 "receipt": record.receipt.model_dump(exclude_none=True),
             }
+            if notebook:
+                source = _notebook(source, index, data, discussion, header)
+            return source, index
     raise ValueError("No checked attempt for this objective in the study history.")
+
+
+def _quoted(text: str) -> str:
+    """Keep untrusted prose on one line inside an inert Markdown code span."""
+    value = " ".join(text.split())
+    value = value.replace("/-", "/ −").replace("-/", "− /")
+    return (
+        "` "
+        + value.translate(
+            str.maketrans({"`": "ˋ", "[": "［", "]": "］", "<": "‹", ">": "›"})
+        )
+        + " `"
+    )
+
+
+def _notebook(
+    source: str, index: dict, study: dict, discussion: bool, header: str
+) -> str:
+    """Place Glitnir prose after imports without changing the checked proof."""
+    prefix, marker, rest = source.partition(header)
+    body = marker + rest
+    title = index["theorem"]
+    if not re.fullmatch("[a-zA-Z][a-zA-Z0-9_]{0,79}", title):
+        raise ValueError("Invalid notebook theorem name.")
+    parts = [f"# {title}"]
+    if discussion:
+        parts.append("## Research question\n\n" + _quoted(study["problem"]))
+    goal = index["objective"]
+    unsafe = any(token in goal for token in ("/-", "-/", "`", "\r", "\n"))
+    statement = (
+        "See the Lean definition below for the exact statement."
+        if unsafe
+        else f"`{goal}`"
+    )
+    parts.extend(["## Lean objective", statement])
+    node = next(
+        (node for node in study.get("graph", []) if node.get("run") == index["run"]),
+        None,
+    )
+    if node and node["depends_on"]:
+        parts.append(
+            "Odin supplied the following prerequisites to the prover. Their proofs are included in the term below.\n\n"
+            + "\n".join("- " + _quoted(name) for name in node["depends_on"])
+        )
+    if discussion:
+        for step in study["steps"]:
+            if (
+                step["phase"] == "compare"
+                and step["team"] == ""
+                and step.get("failed") is False
+                and not step.get("cancelled")
+                and not step.get("timed_out")
+                and step.get("notes")
+            ):
+                parts.append(
+                    f"## Round {int(study['round'])} · Team comparison\n\nThese are the agents’ observations. Lean checks only the formal proof.\n\n"
+                    + _quoted(step["notes"])
+                )
+    parts.append(
+        "## Proof\n\nThe definition fixes the goal before the proof term is introduced."
+    )
+    closing = "## Reproduce the result\n\nGlitnir checked the original candidate. Its receipt is in `receipts.json`. Build this module with `lake build GimleResult` and run Glitnir on this file for a fresh check."
+    return (
+        prefix
+        + "/-!\n"
+        + "\n\n".join(parts)
+        + "\n-/\n\n"
+        + body
+        + "\n/-!\n"
+        + closing
+        + "\n-/\n"
+    )
 
 
 def _read(path: Path) -> str:
@@ -189,13 +270,19 @@ def export_project(
     *,
     vendor: list[str] | None = None,
     include: list[str] | None = None,
+    notebook: bool = False,
+    discussion: bool = False,
 ) -> dict:
     """Write an independent Lake project only after validating the complete selection."""
+    if discussion and not notebook:
+        raise ValueError("Use --include-discussion with --notebook.")
     if output.exists() or output.is_symlink():
         raise FileExistsError("Choose a new export directory.")
     root = root.resolve(strict=True)
     try:
-        source, index = _objective(client, key, study, root)
+        source, index = _objective(
+            client, key, study, root, notebook=notebook, discussion=discussion
+        )
         if index["project"]:
             files = _project_files(root, vendor or [], include or [])
             if (
