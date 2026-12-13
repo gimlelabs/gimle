@@ -142,6 +142,8 @@ def plan(
                 "This round already has a plan with a different proof order."
             )
         return {"graph": record["graph"]}
+    if record.get("cancelled") or record.get("timed_out"):
+        raise ValueError("This research round is closed. No planning call was made.")
     objective = record["plan"].get("objective")
     if not objective or "reusable" not in record:
         raise ValueError(

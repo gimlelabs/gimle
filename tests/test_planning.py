@@ -454,3 +454,32 @@ def test_impossible_budget_and_bound_order(monkeypatch):
         record["graph"] = [{"status": "running"}]
         with pytest.raises(ValueError, match="different proof order"):
             planning.plan(client, {}, uuid4(), 4, True, proof_order="adaptive")
+
+
+@pytest.mark.parametrize("reason", ["cancelled", "timed_out"])
+def test_closed_study_never_plans(reason, monkeypatch):
+    """Do not spend a planning call on closed research."""
+
+    def read(request):
+        assert request.method == "GET"
+        return httpx.Response(
+            200,
+            json={
+                reason: True,
+                "graph": [],
+                "problem": "test",
+                "plan": {"objective": "True"},
+                "reusable": [],
+            },
+        )
+
+    monkeypatch.setattr(
+        odin_runner, "suggest", lambda *a, **kw: pytest.fail("Unexpected planning call")
+    )
+    with (
+        httpx.Client(
+            base_url="https://test.local", transport=httpx.MockTransport(read)
+        ) as client,
+        pytest.raises(ValueError, match="closed"),
+    ):
+        planning.plan(client, {}, uuid4(), 3, False)

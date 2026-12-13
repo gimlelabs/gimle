@@ -74,6 +74,13 @@ team and 1–20 rounds. The upper bound per round is one comparison plus
 usage before starting. A single runner processes assignments sequentially.
 Use separate runner keys for concurrent teams.
 
+Add `--max-parallel 2 --round-minutes 30` to `gimle odin research` for two
+concurrent Odin jobs and a 30-minute deadline per round. Both flags are optional.
+Use 1–8 jobs and 1–120 minutes. Each notebook turn or Prover run uses one slot.
+Glitnir runs separately and its checks count toward elapsed time. The deadline
+includes queueing and stops later rounds. Local agents may finish after the
+deadline, but Gimle rejects late results. Older servers reject bounded submissions.
+
 Enable **Retry interrupted research turns once** when starting a problem,
 or add `--retry-turns` to `gimle odin research` with CLI v0.1.19 or later.
 Recovery is off by default. It applies to each round, including its final
