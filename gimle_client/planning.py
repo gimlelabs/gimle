@@ -320,11 +320,47 @@ def plan(
     )
 
 
+_FAILURES = {
+    "check_interrupted",
+    "project_changed",
+    "unavailable",
+    "no_proof",
+    "timed_out",
+    "agent_error",
+    "candidate_too_large",
+    "type mismatch",
+    "unknown identifier",
+    "unknown constant",
+    "unsolved goals",
+    "failed to synthesize",
+    "timeout",
+    "unexpected token",
+    "declaration uses 'sorry'",
+    "proof rejected",
+}
+
+
 def _outcomes(nodes: list[dict]) -> list[dict]:
-    """Only share propositions and statuses with the planning agent."""
-    return [
-        {"proposition": node["proposition"], "status": node["status"]} for node in nodes
-    ]
+    """Forward only scheduled goals, dependency indices and known failure labels."""
+    result = []
+    for index, node in enumerate(nodes):
+        goal = {"proposition": node["proposition"], "status": node["status"]}
+        failure = node.get("failure")
+        if (
+            node["status"] == "no_verified_proof"
+            and isinstance(failure, str)
+            and failure in _FAILURES
+        ):
+            goal["failure"] = failure
+        requires = node.get("requires")
+        if (
+            isinstance(requires, list)
+            and 0 < len(requires) <= index
+            and all(type(i) is int and 0 <= i < index for i in requires)
+        ):
+            goal["requires"] = requires
+        result.append(goal)
+    return result
 
 
 def _round_feedback(record: dict, share: bool) -> dict:
