@@ -483,3 +483,219 @@ def test_closed_study_never_plans(reason, monkeypatch):
         pytest.raises(ValueError, match="closed|exhausted"),
     ):
         planning.plan(client, {}, uuid4(), 3, False)
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "normal",
+        "share",
+        "paused",
+        "cancelled",
+        "timed_out",
+        "solved",
+        "exhausted",
+        "changed",
+        "race",
+        "wrong_parent",
+        "unbounded",
+        "limit",
+        "waiting",
+        "late_pause",
+        "manual",
+        "extended",
+    ],
+)
+def test_follow_rounds(mode, monkeypatch):
+    """Only submit a new plan for an eligible linked round with an explicit budget."""
+    first, second, proof = uuid4(), uuid4(), uuid4()
+    initial = {
+        "id": str(first),
+        "problem": "test",
+        "round": 1,
+        "plan": {"objective": "True", "proof_budget": 4},
+        "usage": {"remaining": 3},
+        "steps": [
+            {"team": "", "phase": "compare", "notes": "try induction", "failed": False}
+        ],
+        "graph": [
+            {"theorem": "old", "status": "no_verified_proof", "proposition": "True"}
+        ],
+        "next": str(second),
+        "remaining": 1,
+        "reusable": [],
+    }
+    child = {
+        **initial,
+        "id": str(second),
+        "previous": str(first),
+        "round": 2,
+        "next": None,
+        "remaining": 0,
+        "steps": [
+            {"team": "A", "phase": "explore", "notes": "private notes"},
+            {"team": "", "phase": "compare", "status": "Waiting"},
+        ],
+        "graph": [],
+        "reusable": [{"proposition": "1 = 1", "run": str(proof)}],
+        "focus": "sensitive instructions",
+    }
+    if mode in ("solved", "paused", "cancelled", "timed_out"):
+        child[mode] = True
+    if mode == "manual":
+        initial["remaining"] = 0
+    if mode == "extended":
+        child["remaining"] = 3
+    if mode == "exhausted":
+        child["usage"] = {"remaining": 0}
+    if mode == "changed":
+        child["plan"] = {"objective": "False", "proof_budget": 4}
+    if mode == "wrong_parent":
+        child["previous"] = str(uuid4())
+    if mode == "unbounded":
+        initial["plan"]["proof_budget"] = None
+    posts = []
+    prompts = []
+    reads = []
+
+    def handler(request):
+        if request.method == "POST":
+            assert request.url.path.endswith(f"/{second}/graph")
+            posts.append(json.loads(request.content))
+            return httpx.Response(202, json={"graph": posts[-1]["nodes"]})
+        if request.url.path.endswith(str(first)):
+            reads.append(first)
+            if mode == "waiting" and len(reads) == 1:
+                return httpx.Response(
+                    200,
+                    json={
+                        **initial,
+                        "steps": [{"phase": "compare", "status": "Running"}],
+                        "next": None,
+                    },
+                )
+            return httpx.Response(200, json=initial)
+        assert mode != "manual"
+        assert request.url.path.endswith(str(second))
+        if prompts and mode == "race":
+            return httpx.Response(200, json={**child, "graph": initial["graph"]})
+        if prompts and mode == "late_pause":
+            return httpx.Response(200, json={**child, "paused": True})
+        return httpx.Response(200, json=child)
+
+    def generate(command, job, **kw):
+        prompts.append(job["planning"])
+        return {
+            "proof": json.dumps(
+                {
+                    "nodes": [
+                        {"theorem": "known", "proposition": "1 = 1"},
+                        {
+                            "theorem": "objective",
+                            "proposition": "True",
+                            "depends_on": ["known"],
+                        },
+                    ]
+                }
+            )
+        }
+
+    monkeypatch.setattr(odin_runner, "suggest", generate)
+    monkeypatch.setattr(odin_runner, "codex_command", lambda **kw: ("test",))
+    monkeypatch.setattr(planning.time, "sleep", lambda delay: None)
+    with httpx.Client(
+        base_url="https://example.org", transport=httpx.MockTransport(handler)
+    ) as client:
+
+        def follow():
+            return planning.follow_rounds(
+                client,
+                {},
+                first,
+                1 if mode == "limit" else 2,
+                4,
+                False,
+                None,
+                3,
+                mode == "share",
+            )
+
+        if mode in ("changed", "wrong_parent", "unbounded", "extended"):
+            with pytest.raises(ValueError):
+                follow()
+        else:
+            follow()
+    assert len(posts) == int(mode in ("normal", "share", "waiting"))
+    assert len(prompts) == int(
+        mode in ("normal", "share", "waiting", "race", "late_pause")
+    )
+    if posts:
+        assert posts[0]["nodes"][0]["reuse_run"] == str(proof)
+        prompt = json.dumps(prompts)
+        assert ("try induction" in prompt) == (mode == "share")
+        assert (
+            "no_verified_proof" in prompt
+            and "private notes" not in prompt
+            and "sensitive instructions" not in prompt
+        )
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--codex", "--follow-rounds", "2"],
+        ["--codex", "--submit", "--share-comparison"],
+        ["--codex", "--submit", "--follow-rounds", "21"],
+        ["--submit-file", "preview.json", "--follow-rounds", "1"],
+    ],
+)
+def test_follow_flags(monkeypatch, flags):
+    """Unattended model calls need explicit generation, submission and round consent."""
+    monkeypatch.setenv("GIMLE_API_KEY", "test")
+    monkeypatch.setenv("GIMLE_API_URL", "https://example.org")
+    monkeypatch.setattr(sys, "argv", ["gimle", "odin", "plan", str(uuid4()), *flags])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2
+
+
+def test_follow_cli(monkeypatch, capsys):
+    """Report one accepted graph as JSON without waiting for its verification."""
+    study = str(uuid4())
+    run = str(uuid4())
+    monkeypatch.setenv("GIMLE_API_KEY", "test")
+    monkeypatch.setenv("GIMLE_API_URL", "https://example.org")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["gimle", "odin", "plan", study, "--codex", "--submit", "--follow-rounds", "1"],
+    )
+
+    def handler(request):
+        assert request.headers["authorization"] == "Bearer test"
+        if request.method == "POST":
+            assert json.loads(request.content)["nodes"][0]["reuse_run"] == run
+            return httpx.Response(202)
+        return httpx.Response(
+            200,
+            json={
+                "id": study,
+                "plan": {"proof_budget": 1, "objective": "True"},
+                "usage": {"remaining": 1},
+                "graph": [],
+                "steps": [{"status": "Waiting"}],
+                "next": None,
+                "reusable": [{"proposition": "True", "run": run}],
+            },
+        )
+
+    client = httpx.Client
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda **kw: client(transport=httpx.MockTransport(handler), **kw),
+    )
+    assert cli.main() == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["submitted"] == [study]
+    assert "Submitted graph" in captured.err

@@ -327,6 +327,36 @@ An exact verified objective skips Codex. Otherwise the signed-in Codex CLI
 receives the problem, objective, eligible verified propositions and node limit.
 Each new goal gets one Codex attempt in addition to the research team budget.
 
+### Follow automatic research rounds
+
+With client 0.1.27 or newer, start a study with a formal objective, automatic
+rounds and a shared proof budget (for example `--rounds 3 --proof-budget 12`).
+Keep the research runner and Glitnir worker running. In another terminal, run
+
+```sh
+gimle odin plan "$STUDY" --codex --submit --follow-rounds 3 --max-attempts 4
+```
+
+The local planner follows up to three rounds including the one you name (1–20).
+It leaves existing graphs alone and submits at most one graph per round, before
+the comparison begins. It never creates a round or follows a manual extension.
+The attempt cap applies per graph. The study budget covers proof attempts across
+all teams and rounds. Planning calls to Codex are separate and may incur costs.
+
+Starting with the second round followed by this command, Codex also receives
+the preceding graph’s propositions and outcomes. Add `--share-comparison` to
+send the preceding shared comparison too. It can quote private team notes.
+The planner does not send team notebooks or owner guidance directly.
+
+Progress goes to stderr. The final JSON lists submitted round IDs and the stop
+reason. The command polls every 15 seconds for up to two hours per round and
+exits after the last submission, without waiting for the final verdict. It stops
+on a pause, cancellation, timeout, solved objective or exhausted proof budget.
+It checks again just before submission. A pause requested during submission
+can still allow the current round to finish. Interrupting the CLI leaves
+submitted work running. Restart from the desired round with a new round limit.
+Feedback starts again at the first transition the command follows.
+
 ### Retry a failed proof
 
 With a compatible API and a v0.1.17 or newer runner using `--codex`, add
