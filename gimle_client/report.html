@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Proof dependencies · Odin Research</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:1220px;padding:32px clamp(16px,4vw,48px);background:#f7f9fb;color:#16191d;font:16px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+header,.overview{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.brand{font-size:19px;font-weight:650;letter-spacing:-.04em}
+.brand span{margin:0 6px;color:#99a5b1}
+small,p,footer,dt,h2,.count{color:#536171}
+h1{font-size:clamp(32px,5vw,58px);letter-spacing:-.065em;line-height:1.08;margin:48px 0 24px}
+h1 span,a{color:#0065be}
+.overview,.scroll,.detail{border:1px solid #d6dee6;border-radius:10px;background:white;min-width:0}
+.overview{padding:22px 26px;background:#eaf1f4}
+.overview>div:first-child{flex:1 1 420px;min-width:0}
+.count strong{display:block;color:#182531;font-size:26px;letter-spacing:-.04em}
+pre,code{font:14px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre{margin:10px 0 0}
+p,footer{font-size:14px;margin:24px 0 16px}
+main{display:grid;grid-template-columns: minmax(0,1.8fr) minmax(300px,1fr);gap:18px;align-items:start}
+.scroll{overflow:auto;background:radial-gradient(#dbe2e9 1px,transparent 1px) 0 0/17px 17px,#fff}
+.map{position:relative;display:grid;gap:66px;min-width:100%;width:max-content;padding:32px 18px}
+.map.gutter{padding-left:52px}
+.layer{display:flex;gap:18px;justify-content:center}
+.node{display:grid;gap:6px;align-content:center;width:clamp(194px,21vw,246px);padding:16px 18px;border:1px solid #bdcad6;border-radius:9px;color:inherit;text-decoration:none;background:white;position:relative}
+.node small,h2,dt{font-size:11px;text-transform:uppercase;font-weight:650;letter-spacing:.09em}
+.node strong{letter-spacing:-.035em;font-size:17px}
+.node:hover,.ancestor{border-color:#4683ba}
+.node[aria-current]{background:#edf6ff;border-color:#0065be;box-shadow:0 0 0 1px #0065be}
+a:focus-visible{outline:3px solid #bd6800;outline-offset:3px}
+.state{display:flex;gap:7px;align-items:center;font-size:13px;font-weight:600}
+.state:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+.good{color:#126746}.active{color:#005dae}.muted{color:#586575}
+.detail{padding:22px;border-top:2px solid #15222e}
+h2{margin:0}h3{margin:12px 0 4px;line-height:1.25;font-size:23px;letter-spacing:-.04em}
+article pre{padding:14px;background:#f1f5f8;border-radius:6px;margin-top:18px}
+dt{margin:18px 0 4px}dd{margin:0;font-size:14px}dd a{display:block;padding:3px 0}
+svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+footer{border-top:1px solid #d6dee6;padding-top:16px}
+@media(max-width:850px){main{grid-template-columns:100%}.node{width:clamp(126px,39vw,220px);padding:12px}.layer{gap:10px}.map{padding:24px 10px}.node strong{font-size:15px}}
+@media(min-width:851px){.detail{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}}
+@media print{.detail{position:static;max-height:none}#return{display:none}main{display:block}.scroll{display:none}article[hidden]{display:block}article{break-inside:avoid}}
+</style></head>
+<body>
+<!-- report -->
+<footer>Snapshot of one Odin Research round. Statuses come from Odin. Check the original Glitnir receipts before relying on a result.</footer>
+<script>
+const main=document.querySelector('main');
+if(main){
+  const map=main.querySelector('.map'), svg=map.querySelector('svg');
+  const nodes=[...map.querySelectorAll('.node')];
+  const parents=node=>node.dataset.parents.split(' ').filter(Boolean).map(id=>nodes.find(n=>n.dataset.id===id));
+  const scrollBox=map.parentElement, back=main.querySelector('#return');
+  function draw(){
+    document.querySelector('p span').hidden=scrollBox.scrollWidth<=scrollBox.clientWidth;
+    const base=map.getBoundingClientRect();
+    svg.replaceChildren();
+    for(const node of nodes){
+      const end=node.getBoundingClientRect();
+      for(const parent of parents(node)){
+        const start=parent.getBoundingClientRect();
+        const x=start.left+start.width/2-base.left, y=start.bottom-base.top;
+        const u=end.left+end.width/2-base.left, v=end.top-base.top-3;
+        const line=document.createElementNS(svg.namespaceURI,'path');
+        const mid=(y+v)/2;
+        // A direct curve across layers would disappear behind intermediate cards.
+        const lane=10+Number(parent.dataset.id)*5;
+        const tip=u-12-Number(parent.dataset.id)*6;
+        const route=node.dataset.level-parent.dataset.level>1
+          ? `M${x-16} ${y} v18 H${lane} V${v-18} H${tip} V${v}`
+          : `M${x} ${y} C${x} ${mid} ${u} ${mid} ${u} ${v}`;
+        line.setAttribute('d',route+' m-4 -5 l4 5 4 -5');
+        line.setAttribute('stroke',node.matches('.ancestor,[aria-current]')?'#0065be':'#9fadb9');
+        line.setAttribute('stroke-width','1.65');
+        line.setAttribute('fill','none');
+        svg.append(line);
+      }
+    }
+  }
+  function select(id){
+    const active=nodes.find(n=>n.dataset.id===id);
+    const path=new Set();
+    function visit(node){if(!path.has(node)){path.add(node);parents(node).forEach(visit)}}
+    visit(active);
+    for(const node of nodes){
+      node.classList.toggle('ancestor',path.has(node)&&node!==active);
+      if(node===active)node.setAttribute('aria-current','true');
+      else node.removeAttribute('aria-current');
+      document.getElementById('goal-'+node.dataset.id).hidden=node!==active;
+    }
+    back.hidden=false;
+    back.href='#'+active.id;
+    main.querySelector('.detail').scrollTop=0;
+    scrollBox.scrollLeft=active.offsetLeft+(active.offsetWidth-scrollBox.clientWidth)/2;
+    draw();
+  }
+  main.addEventListener('click',event=>{
+    const link=event.target.closest('a');
+    if(!link)return;
+    event.preventDefault();
+    if(link===back){
+      main.querySelector('[aria-current]').focus();
+      return;
+    }
+    const id=link.hash.slice(6);
+    select(id);
+    const node=nodes.find(n=>n.dataset.id===id);
+    if(!link.classList.contains('node'))node.focus();
+    else if(matchMedia('(max-width:850px)').matches){
+      main.querySelector('article:not([hidden]) h3').focus();
+    }
+  });
+  select(main.dataset.start);
+  const observer=new ResizeObserver(draw);
+  observer.observe(map);
+  observer.observe(scrollBox);
+}
+</script></body></html>
