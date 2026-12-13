@@ -1,6 +1,8 @@
 """Plan closed proof obligations from a study and its verified history."""
 
 import json
+import sys
+import time
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from uuid import UUID
@@ -114,6 +116,9 @@ def plan(
     retry_failed: bool = False,
     proof_order: str | None = None,
     max_attempts: int = 8,
+    *,
+    snapshot: dict | None = None,
+    feedback: dict | None = None,
 ) -> dict:
     """Preview or dispatch one graph. Repeated calls return the bound graph."""
     if not 1 <= max_attempts <= 8:
@@ -125,7 +130,11 @@ def plan(
     ):
         raise ValueError("Invalid proof agent order")
     path = f"/v1/odin/research/{study}"
-    record = client.get(path, headers=headers).raise_for_status().json()
+    record = (
+        snapshot
+        if snapshot is not None
+        else client.get(path, headers=headers).raise_for_status().json()
+    )
     if record.get("graph"):
         _check_budget(record["graph"], max_attempts)
         allowed = (
@@ -216,6 +225,8 @@ def plan(
             "max_nodes": limit,
             "max_new_goals": min(slots, limit),
         }
+        if feedback:
+            task["previous_round"] = feedback
         response = odin_runner.suggest(
             odin_runner.codex_command(planning=True), {"planning": task}, codex=True
         )
@@ -237,3 +248,138 @@ def plan(
         .raise_for_status()
         .json()
     )
+
+
+def _round_feedback(record: dict, share: bool) -> dict:
+    """Only share scheduled outcomes and explicitly authorized comparison text."""
+    result = {
+        "goals": [
+            {"proposition": node["proposition"], "status": node["status"]}
+            for node in record["graph"]
+        ]
+    }
+    comparison = record["steps"][-1]
+    if (
+        share
+        and comparison["phase"] == "compare"
+        and not comparison.get("team")
+        and comparison.get("failed") is False
+    ):
+        result["comparison"] = comparison["notes"]
+    return result
+
+
+def _stop_reason(record: dict) -> str | None:
+    """Respect server decisions before spending a planning call or submitting."""
+    for flag in ("solved", "cancelled", "timed_out", "paused"):
+        if record.get(flag):
+            return flag
+    if (
+        not record["plan"].get("proof_budget")
+        or record.get("usage", {}).get("remaining") is None
+    ):
+        raise ValueError("Set a study-wide --proof-budget before following rounds.")
+    if record["usage"]["remaining"] <= 0:
+        return "budget exhausted"
+    return None
+
+
+def follow_rounds(
+    client: httpx.Client,
+    headers: dict[str, str],
+    study: UUID,
+    rounds: int,
+    limit: int,
+    retry_failed: bool,
+    proof_order: str | None,
+    max_attempts: int,
+    share: bool = False,
+) -> dict:
+    """Plan at most once per linked round. Only the server starts new rounds."""
+    if not 1 <= rounds <= 20:
+        raise ValueError("Follow between 1 and 20 rounds.")
+    submitted = []
+    previous = None
+
+    def finish(reason: str) -> dict:
+        return {"study": str(study), "submitted": submitted, "stop": reason}
+
+    def read() -> dict:
+        data = client.get(path, headers=headers).raise_for_status().json()
+        if data["id"] != str(study) or not data["plan"].get("objective"):
+            raise ValueError("Select a round with a formal objective.")
+        if previous and (
+            data["previous"] != previous["id"]
+            or data["round"] != previous["round"] + 1
+            or data["remaining"] != previous["remaining"] - 1
+            or data["problem"] != previous["problem"]
+            or data["plan"]["objective"] != previous["plan"]["objective"]
+        ):
+            raise ValueError("The next round does not match the previous study.")
+        return data
+
+    for index in range(rounds):
+        path = f"/v1/odin/research/{study}"
+        record = read()
+        if reason := _stop_reason(record):
+            return finish(reason)
+        comparison = record["steps"][-1]
+        if (
+            not record["graph"]
+            and comparison.get("status") == "Waiting"
+            and not record["next"]
+        ):
+            print(f"Planning round {study}", file=sys.stderr)
+            feedback = _round_feedback(previous, share) if previous else None
+            graph = plan(
+                client,
+                headers,
+                study,
+                limit,
+                False,
+                retry_failed=retry_failed,
+                proof_order=proof_order,
+                max_attempts=max_attempts,
+                snapshot=record,
+                feedback=feedback,
+            )
+            # Codex may take minutes. Recheck the owner's decisions before dispatch.
+            latest = read()
+            if reason := _stop_reason(latest):
+                return finish(reason)
+            if (
+                latest["graph"]
+                or latest["steps"][-1].get("status") != "Waiting"
+                or latest["next"]
+            ):
+                return finish("round changed")
+            _check_budget(graph["nodes"], latest["usage"]["remaining"])
+            client.post(path + "/graph", headers=headers, json=graph).raise_for_status()
+            submitted.append(str(study))
+            print(f"Submitted graph for {study}", file=sys.stderr)
+            record = latest
+        if index + 1 == rounds:
+            return finish("round limit")
+        deadline = time.monotonic() + 7200
+        waiting = False
+        while True:
+            if reason := _stop_reason(record):
+                return finish(reason)
+            if record["remaining"] <= 0:
+                return finish("no automatic successor")
+            if record["next"]:
+                break
+            if "status" not in record["steps"][-1]:
+                return finish("no automatic successor")
+            if time.monotonic() >= deadline:
+                return finish("wait limit")
+            if not waiting:
+                print(f"Waiting for round {study}", file=sys.stderr)
+                waiting = True
+            time.sleep(15)
+            record = read()
+        if record["steps"][-1].get("failed") is not False:
+            return finish("comparison incomplete")
+        previous = record
+        study = UUID(record["next"])
+    raise AssertionError("Round limit must end the loop")

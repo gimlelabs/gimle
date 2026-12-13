@@ -118,6 +118,18 @@ def main() -> int:
     odin = commands.add_parser("odin").add_subparsers(dest="operation", required=True)
     planner = odin.add_parser("plan", help="Plan a study with local Codex")
     planner.add_argument("study", type=UUID)
+    planner.add_argument(
+        "--follow-rounds",
+        type=int,
+        choices=range(1, 21),
+        metavar="N",
+        help="With --codex --submit, follow up to N automatic rounds (1–20) including this round. Share previous scheduled propositions and statuses. Requires a study proof budget.",
+    )
+    planner.add_argument(
+        "--share-comparison",
+        action="store_true",
+        help="Also send the previous shared comparison to Codex when following rounds. It can quote private notes.",
+    )
     source = planner.add_mutually_exclusive_group(required=True)
     source.add_argument(
         "--submit-file",
@@ -329,20 +341,37 @@ def main() -> int:
             elif args.command == "odin":
                 headers = {"Authorization": "Bearer " + key}
                 if args.operation == "plan":
-                    from .planning import plan
+                    from .planning import follow_rounds, plan
 
+                    if args.share_comparison and not args.follow_rounds:
+                        parser.error("--share-comparison requires --follow-rounds")
+                    if args.follow_rounds and not (args.codex and args.submit):
+                        parser.error("--follow-rounds requires --codex --submit")
                     try:
-                        result = plan(
-                            client,
-                            headers,
-                            args.study,
-                            args.max_nodes,
-                            args.submit,
-                            args.submit_file,
-                            args.retry_failed,
-                            args.proof_order,
-                            args.max_attempts,
-                        )
+                        if args.follow_rounds:
+                            result = follow_rounds(
+                                client,
+                                headers,
+                                args.study,
+                                args.follow_rounds,
+                                args.max_nodes,
+                                args.retry_failed,
+                                args.proof_order,
+                                args.max_attempts,
+                                args.share_comparison,
+                            )
+                        else:
+                            result = plan(
+                                client,
+                                headers,
+                                args.study,
+                                args.max_nodes,
+                                args.submit,
+                                args.submit_file,
+                                args.retry_failed,
+                                args.proof_order,
+                                args.max_attempts,
+                            )
                     except ValueError as error:
                         print(error, file=sys.stderr)
                         return 1
