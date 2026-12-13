@@ -728,7 +728,26 @@ def test_runner_plans(monkeypatch, mode):
                         ],
                         "notebooks": "private",
                         "previous_round": {
-                            "goals": [],
+                            "goals": [
+                                {
+                                    "proposition": "False",
+                                    "status": "no_verified_proof",
+                                    "failure": "type mismatch",
+                                    "message": "private",
+                                },
+                                {
+                                    "proposition": "True",
+                                    "status": "blocked",
+                                    "requires": [0],
+                                    "failure": "private",
+                                },
+                                {
+                                    "proposition": "0 = 1",
+                                    "status": "no_verified_proof",
+                                    "failure": "private",
+                                    "requires": [True, "private"],
+                                },
+                            ],
                             "comparison": "feedback",
                             "notebook": "private",
                         },
@@ -748,6 +767,10 @@ def test_runner_plans(monkeypatch, mode):
     def generate(command, job, **kw):
         assert mode in ("normal", "invalid") and job["report_usage"]
         assert job["planning"]["max_new_goals"] == 1
+        goals = job["planning"]["previous_round"]["goals"]
+        assert goals[0]["failure"] == "type mismatch"
+        assert goals[1]["requires"] == [0]
+        assert goals[2] == {"proposition": "0 = 1", "status": "no_verified_proof"}
         assert "feedback" in str(job) and "private" not in str(job)
         return {
             "proof": "oops"

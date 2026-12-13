@@ -354,6 +354,12 @@ the study to include the preceding comparison, which can quote private notes.
 Team notebooks and saved source are excluded from the planning prompt.
 Research and proof turns retain their usual context.
 
+With runner-managed planning in v0.1.29, Codex can distinguish a rejected
+proof from a missing proof or unavailable checker. It receives short failure
+categories and the previous graph’s dependency indices. Raw diagnostics
+and proof bodies are excluded. The standalone planner keeps its existing
+status-only feedback.
+
 Each graph has up to four goals including the exact objective. Each new goal
 gets one proof attempt. Reused proofs cost no attempts. Planning calls can
 incur provider costs separately. With `--retry-turns`, a failed planning turn
