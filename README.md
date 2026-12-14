@@ -108,6 +108,35 @@ switch. The comparison sees both approaches and can share findings in the
 next round. This requires an API supporting strategies and an Odin research
 runner at v0.1.31 or later. Omit the flags to let teams choose.
 
+### Automatic team decomposition (development version 0.1.32)
+
+Use a prepared Lean checkout and start the research runner with
+`gimle-odin --codex --research --auto-plan --project proofs=. --prompt-key`.
+Keep a Glitnir worker connected to the same project. With a saved
+`Proof.lean` whose first line is an import, try
+
+```sh
+gimle odin research Proof.lean --project proofs --project-root . --after-line 1 \
+  --problem 'Show both left and right addition by zero for natural numbers.' \
+  --objective '∀ n : Nat, n + 0 = n ∧ 0 + n = n' \
+  --decompose --teams 3 --role prover --role prover --role synthesis \
+  --rounds 3 --proof-budget 4
+```
+
+The runner flag `--auto-plan` allows Codex to plan. On submission use
+`--decompose` alone to have Codex assign the teams. You can provide one
+strategy per team or let Odin use defaults. Include relevant imports in
+the problem description. This planning call receives the problem,
+objective, prover strategies, remaining budget and previous assignment
+outcomes, without the contents of the checkout or team notebooks.
+
+Each prover gets one closed assignment. Once Glitnir checks a proof, later
+plans must preserve that assignment. Codex can revise unfinished ones
+within the round and attempt limits. A failed planning turn leaves teams
+taking notes only. Allow one attempt per prover and one for synthesis,
+plus extra attempts for revisions. The next round after successful checks
+combines the proofs. Extending a completed batch keeps assignments fixed.
+
 ### Adaptive rounds (development version 0.1.32)
 
 Use `--adaptive` when you want the comparison agent to review evidence and

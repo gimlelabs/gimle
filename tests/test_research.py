@@ -74,6 +74,7 @@ def test_research_runner(tmp_path, mixed, memory):
         "adaptive",
         "roles",
         "subgoals",
+        "decompose",
     ],
 )
 @pytest.mark.parametrize("acknowledged", [False, True])
@@ -92,7 +93,9 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
 
     def submit(request):
         assert request.url.path == "/v1/odin/research" + (
-            "/subgoals"
+            "/decompose"
+            if limited == "decompose"
+            else "/subgoals"
             if limited == "subgoals"
             else "/roles"
             if limited == "roles"
@@ -111,7 +114,15 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
         payload = json.loads(request.content)
         assert payload["context"]["project"]["path"] == "Proof.lean"
         assert payload["context"]["source"] == "import Batteries\n"
-        if limited in {"strategies", "adaptive", "roles", "subgoals"}:
+        if limited == "decompose":
+            assert (
+                payload["decompose"]
+                and "strategies" not in payload
+                and payload["roles"][-1] == "observer"
+            )
+            if not acknowledged:
+                return httpx.Response(405)
+        elif limited in {"strategies", "adaptive", "roles", "subgoals"}:
             assert bool(payload.get("adaptive")) == (
                 limited in {"adaptive", "roles", "subgoals"}
             )
@@ -201,7 +212,7 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
         )
         + (
             ["--role", "prover", "--role", "prover", "--role", "observer"]
-            if limited in {"roles", "subgoals"}
+            if limited in {"roles", "subgoals", "decompose"}
             else []
         )
         + (
@@ -209,9 +220,17 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
             if limited == "subgoals"
             else []
         )
+        + (
+            ["--decompose", "--objective", "True", "--proof-budget", "3"]
+            if limited == "decompose"
+            else []
+        )
         + (["--proof-budget", "7"] if limited == "budget" else []),
     )
-    if limited in {"strategies", "adaptive", "roles", "subgoals"} and not acknowledged:
+    if (
+        limited in {"strategies", "adaptive", "roles", "subgoals", "decompose"}
+        and not acknowledged
+    ):
         assert cli.main() == 1
         assert "No study was submitted" in capsys.readouterr().err
         return
