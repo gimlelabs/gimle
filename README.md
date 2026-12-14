@@ -108,6 +108,14 @@ switch. The comparison sees both approaches and can share findings in the
 next round. This requires an API supporting strategies and an Odin research
 runner at v0.1.31 or later. Omit the flags to let teams choose.
 
+For lemmas proposed by a guided team, run `gimle-odin --codex --research`
+on a compatible API. Prover gets the team's approach and asks Codex to use
+it or return no proof. Glitnir checks the theorem. To assess the method,
+compare the requested approach with the Lean proof on the run page.
+Different guided teams may each use a proof attempt on the same proposition
+within a round, subject to the study budget and stopping conditions.
+Shared graph goals and standalone submissions are unaffected.
+
 Add `--max-parallel 2 --round-minutes 30` to `gimle odin research` for two
 concurrent Odin jobs and a 30-minute deadline per round. Both flags are optional.
 Use 1–8 jobs and 1–120 minutes. Each notebook turn or Prover run uses one slot.
