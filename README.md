@@ -120,8 +120,19 @@ add these options to a research submission in a prepared Lean project.
   --objective '∀ n : Nat, n + 0 = n ∧ 0 + n = n' \
   --strategy 'Prove the left equality by reduction' \
   --strategy 'Prove the right equality by induction' \
-  --strategy 'Explore a common recursion argument'
+  --role prover --role prover --role observer \
+  --strategy 'Look for counterexamples in small cases'
 ```
+
+Specify one `--role` per team in the same order as the strategies, or
+omit all roles to make every team a prover. Choose at least two provers.
+Observers contribute notes only. One optional `synthesis` team can also
+contribute notes and its strategy guides the combined proof. Start a
+role-aware research runner for these studies.
+
+With three or more attempts, Odin holds one for combining proofs. If the
+last attempt is still available and the next round opens without a viable
+combination, it becomes available to provers.
 
 The Codex comparison receives up to 2,000 characters of each eligible
 checked team proof. It can describe the method, explain where an approach

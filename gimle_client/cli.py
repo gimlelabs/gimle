@@ -197,6 +197,12 @@ def main() -> int:
         action="store_true",
         help="Review checked proof excerpts, redirect stalled teams and combine verified team lemmas in later rounds",
     )
+    research.add_argument(
+        "--role",
+        choices=("prover", "observer", "synthesis"),
+        action="append",
+        help="Repeat per adaptive team in order. At least two provers, at most one synthesis team.",
+    )
     research.add_argument("--teams", type=int, default=2, choices=range(2, 5))
     research.add_argument("--exchanges", type=int, default=0, choices=range(5))
     research.add_argument("--lemmas", type=int, default=1, choices=[1, 2])
@@ -535,6 +541,18 @@ def main() -> int:
                             )
                         route = "/v1/odin/research/adaptive"
                         limits["adaptive"] = True
+                    if args.role:
+                        if (
+                            not args.adaptive
+                            or len(args.role) != args.teams
+                            or args.role.count("prover") < 2
+                            or args.role.count("synthesis") > 1
+                        ):
+                            parser.error(
+                                "Use --adaptive and one --role per team with at least two provers and at most one synthesis team"
+                            )
+                        route = "/v1/odin/research/roles"
+                        limits["roles"] = args.role
                     response = client.post(
                         route,
                         headers=headers,
@@ -619,6 +637,7 @@ def main() -> int:
         if error.response.status_code in {404, 405} and error.request.url.path in {
             "/v1/odin/research/strategies",
             "/v1/odin/research/adaptive",
+            "/v1/odin/research/roles",
         }:
             print(
                 "Team strategies require a newer Gimle API. No study was submitted.",

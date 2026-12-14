@@ -64,7 +64,16 @@ def test_research_runner(tmp_path, mixed, memory):
 
 @pytest.mark.parametrize(
     "limited",
-    [False, True, "unsupported", "budget", "planned", "strategies", "adaptive"],
+    [
+        False,
+        True,
+        "unsupported",
+        "budget",
+        "planned",
+        "strategies",
+        "adaptive",
+        "roles",
+    ],
 )
 @pytest.mark.parametrize("acknowledged", [False, True])
 def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limited):
@@ -82,7 +91,9 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
 
     def submit(request):
         assert request.url.path == "/v1/odin/research" + (
-            "/adaptive"
+            "/roles"
+            if limited == "roles"
+            else "/adaptive"
             if limited == "adaptive"
             else "/strategies"
             if limited == "strategies"
@@ -97,8 +108,10 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
         payload = json.loads(request.content)
         assert payload["context"]["project"]["path"] == "Proof.lean"
         assert payload["context"]["source"] == "import Batteries\n"
-        if limited in {"strategies", "adaptive"}:
-            assert bool(payload.get("adaptive")) == (limited == "adaptive")
+        if limited in {"strategies", "adaptive", "roles"}:
+            assert bool(payload.get("adaptive")) == (limited in {"adaptive", "roles"})
+            if limited == "roles":
+                assert payload["roles"] == ["prover", "prover", "observer"]
             assert payload["strategies"] == ["Parity", "Induction", "Examples"]
             if not acknowledged:
                 return httpx.Response(405)
@@ -158,7 +171,7 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
                 "--strategy",
                 "Examples",
             ]
-            if limited in {"strategies", "adaptive"}
+            if limited in {"strategies", "adaptive", "roles"}
             else []
         )
         + (["--max-parallel", "2", "--round-minutes", "15"] if limited else [])
@@ -176,12 +189,17 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
         )
         + (
             ["--adaptive", "--objective", "True", "--proof-budget", "7"]
-            if limited == "adaptive"
+            if limited in {"adaptive", "roles"}
+            else []
+        )
+        + (
+            ["--role", "prover", "--role", "prover", "--role", "observer"]
+            if limited == "roles"
             else []
         )
         + (["--proof-budget", "7"] if limited == "budget" else []),
     )
-    if limited in {"strategies", "adaptive"} and not acknowledged:
+    if limited in {"strategies", "adaptive", "roles"} and not acknowledged:
         assert cli.main() == 1
         assert "No study was submitted" in capsys.readouterr().err
         return
@@ -506,3 +524,20 @@ def test_adaptive_comparison():
     assert _report(
         "compare", json.dumps({"notes": "bad\0"}), memory=True, teams={"A", "B"}
     ) == {"failure": "agent_error"}
+
+
+@pytest.mark.parametrize("role", ["observer", "synthesis"])
+def test_notes_only_role(role):
+    """Review instructions never solicit an independent lemma from these roles."""
+    from gimle_client.odin_runner import _agent_input
+
+    for phase in ("review", "followup"):
+        task = {
+            "phase": phase,
+            "role": role,
+            "objective": "True",
+            "memory_enabled": True,
+        }
+        instruction = _agent_input({"research": task}, True).decode().splitlines()[0]
+        assert "notes only" in instruction and "propose it verbatim" not in instruction
+        assert "different lemma" not in instruction
