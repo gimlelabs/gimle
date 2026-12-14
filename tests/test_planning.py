@@ -710,6 +710,7 @@ def test_runner_plans(monkeypatch, mode):
     def respond(request):
         data = json.loads(request.content)
         if request.url.path.endswith("/claim"):
+            assert bool(data.get("recursive_split")) == (mode != "disabled")
             assert bool(data.get("auto_plan")) == (mode != "disabled")
             return httpx.Response(
                 200,
@@ -855,4 +856,38 @@ def test_split(monkeypatch):
     assert "children" in odin_runner._agent_input({"planning": data}, True).decode()
     for bad in [["True", "4 = 4"], ["1 = 1", "2 = 2"], ["2 = 2"]]:
         reply["children"] = bad
+        assert planning.planning_report(data)["failed"]
+
+
+def test_nested_split(monkeypatch):
+    """Check the target, previous child goals and cost of rebuilding ancestors."""
+    monkeypatch.setattr(odin_runner, "codex_command", lambda **kw: ("test",))
+    data = {
+        "problem": "pair",
+        "plan": {"objective": "True ∧ 1 = 1"},
+        "provers": {"A": "first", "B": "second"},
+        "locked": {"A": "True"},
+        "outcomes": {"A": {"proposition": "True"}, "B": {"proposition": "1 = 1"}},
+        "split_team": "B",
+        "refinement": {
+            "target": "2 = 2",
+            "existing": ["2 = 2", "3 = 3"],
+            "attempts": 5,
+        },
+        "usage": {"remaining": 5},
+    }
+    reply = {"children": ["4 = 4", "5 = 5"]}
+    monkeypatch.setattr(
+        odin_runner, "suggest", lambda *a, **kw: {"proof": json.dumps(reply)}
+    )
+    assert planning.planning_report(data)["children"] == reply["children"]
+    assert (
+        "refinement.target"
+        in odin_runner._agent_input({"planning": data}, True).decode()
+    )
+    data["usage"]["remaining"] = 4
+    assert planning.planning_report(data)["failed"]
+    data["usage"]["remaining"] = 5
+    for goal in data["refinement"]["existing"]:
+        reply["children"][0] = goal
         assert planning.planning_report(data)["failed"]

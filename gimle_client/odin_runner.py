@@ -79,7 +79,7 @@ def _agent_input(job: dict, codex: bool) -> bytes:
             "Respect mathematical strategies. Preserve locked assignments verbatim. Replace stalled goals with a different useful lemma, "
             "taking account of outcomes. Infrastructure failures do not refute a lemma.\n"
             + (
-                'Alternatively, if the split_team goal appears true but hard, return only {"children":["...","..."]} with two distinct, simpler closed Lean lemmas that together prove that original goal. Do not repeat existing goals. Replace false conjectures instead.\n'
+                'If refinement is present, split only refinement.target, the stalled child of split_team. Preserve all ancestors and avoid repeating refinement.existing. Otherwise consider the split_team assignment. If the selected goal appears true but hard, return only {"children":["...","..."]} with two distinct, simpler closed Lean lemmas that together prove that original goal. Do not repeat existing goals. Replace false conjectures instead.\n'
                 if job["planning"].get("split_team")
                 else ""
             )
@@ -658,7 +658,11 @@ def run_once(
                     "subgoals": True,
                     "decompose": True,
                     "proof_strategies": True,
-                    **({"auto_plan": True} if auto_plan else {}),
+                    **(
+                        {"auto_plan": True, "recursive_split": True}
+                        if auto_plan
+                        else {}
+                    ),
                     "claude_research": claude_command is not None,
                 }
                 if research and use_codex

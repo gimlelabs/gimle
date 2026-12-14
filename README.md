@@ -143,8 +143,17 @@ For two provers, allow at least two rounds and six attempts. After a
 rejected proof or a reported lack of proof, the planner can spend four
 remaining attempts on the two lemmas, the original assignment and the
 final objective. Glitnir must accept each dependency before Odin uses it.
-Teams record notes while the proof graph runs. This adds one level of
-decomposition. The planner can still replace a false conjecture instead.
+Teams record notes while the proof graph runs. The planner can also
+replace a false conjecture.
+
+With the v0.1.34 runner and a compatible API, if one of those two lemmas
+stalls and its sibling passes, Odin can split the stalled lemma again.
+For two provers, use at least `--rounds 3 --proof-budget 9`. The last
+five attempts cover two new lemmas, the stalled lemma, the original
+assignment and the final objective. Verified siblings cost no extra
+attempts. Each graph can contain at most eight goals, including reused
+proofs. This allows two splits with two or three provers and one split
+with four provers.
 
 ### Adaptive rounds (development version 0.1.32)
 
