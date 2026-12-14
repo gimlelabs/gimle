@@ -170,7 +170,30 @@ def _decompose(snapshot: dict, metrics: dict) -> dict:
     )
     if "usage" in response:
         metrics["usage"] = response["usage"]
-    goals = json.loads(response["proof"])["assignments"]
+    reply = json.loads(response["proof"])
+    if "children" in reply:
+        parts = reply["children"]
+        if (
+            not snapshot.get("split_team")
+            or snapshot["usage"]["remaining"] < 4
+            or set(reply) != {"children"}
+            or not isinstance(parts, list)
+            or len(parts) != 2
+        ):
+            raise ValueError("Unexpected refinement")
+        children = [
+            Goal(theorem="part", proposition=part).proposition.strip() for part in parts
+        ]
+        used = {item["proposition"] for item in snapshot["outcomes"].values()}
+        used.add(snapshot["plan"]["objective"].strip())
+        if len(set(children)) != 2 or used.intersection(children):
+            raise ValueError("Expected distinct new goals")
+        return {
+            "notes": "Split the stalled assignment into two lemmas.",
+            "children": children,
+            **metrics,
+        }
+    goals = reply["assignments"]
     if not isinstance(goals, dict) or set(goals) != set(snapshot["provers"]):
         raise ValueError("Missing or extra prover assignment")
     assignments = {

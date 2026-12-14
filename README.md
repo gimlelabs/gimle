@@ -137,6 +137,15 @@ taking notes only. Allow one attempt per prover and one for synthesis,
 plus extra attempts for revisions. The next round after successful checks
 combines the proofs. Extending a completed batch keeps assignments fixed.
 
+With a v0.1.33 runner and a compatible API, Odin can split one stalled
+assignment into two smaller lemmas when all other assignments are verified.
+For two provers, allow at least two rounds and six attempts. After a
+rejected proof or a reported lack of proof, the planner can spend four
+remaining attempts on the two lemmas, the original assignment and the
+final objective. Glitnir must accept each dependency before Odin uses it.
+Teams record notes while the proof graph runs. This adds one level of
+decomposition. The planner can still replace a false conjecture instead.
+
 ### Adaptive rounds (development version 0.1.32)
 
 Use `--adaptive` when you want the comparison agent to review evidence and

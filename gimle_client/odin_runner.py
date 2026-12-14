@@ -78,6 +78,11 @@ def _agent_input(job: dict, codex: bool) -> bytes:
             "Do not give any team the whole objective or an equivalent restatement. No theorem declarations, proofs, or invented definitions. "
             "Respect mathematical strategies. Preserve locked assignments verbatim. Replace stalled goals with a different useful lemma, "
             "taking account of outcomes. Infrastructure failures do not refute a lemma.\n"
+            + (
+                'Alternatively, if the split_team goal appears true but hard, return only {"children":["...","..."]} with two distinct, simpler closed Lean lemmas that together prove that original goal. Do not repeat existing goals. Replace false conjectures instead.\n'
+                if job["planning"].get("split_team")
+                else ""
+            )
             + json.dumps(job["planning"], ensure_ascii=False)
         ).encode()
     if "planning" in job:
