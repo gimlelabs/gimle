@@ -146,6 +146,24 @@ final objective. Glitnir must accept each dependency before Odin uses it.
 Teams record notes while the proof graph runs. The planner can also
 replace a false conjecture.
 
+### Run a research campaign
+
+With v0.1.38, add `--studies 3 --rounds 2 --proof-budget 18` to an
+`odin research` command with `--decompose` and an exact Lean objective.
+This allows up to three studies, each with two rounds. All six rounds
+share 18 proof attempts. Notebook and planning turns are additional.
+Use at most five studies and 20 rounds in total.
+
+Odin starts the next study only after a successful final comparison with
+the objective still open and enough attempts for each prover plus synthesis.
+It keeps the same problem, Lean context, limits and objective, starts new
+notebooks and asks for a fresh plan. The previous comparison and checked
+lemmas carry over. Pause before a round ends to add a note before continuing.
+The study page links to the next study under the campaign progress.
+The API returns `campaign.next` at a study boundary and `next` within a study.
+
+### Reuse and recovery
+
 With v0.1.37, add `--reuse-from ROUND_UUID` to `--decompose` to start
 a separate study using one of your completed comparisons. Use the same
 saved Lean context. Teams receive the shared comparison notes, typed

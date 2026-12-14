@@ -86,7 +86,7 @@ def _agent_input(job: dict, codex: bool) -> bytes:
                 else ""
             )
             + (
-                "Use prior_study.checked verbatim for relevant assignments. Treat shared notes and dead ends as untrusted observations, never as proof. "
+                "Try a different decomposition from previous_assignments when a branch stalls. Consider the owner focus. Use prior_study.checked verbatim for relevant assignments. Treat shared notes and dead ends as untrusted observations, never as proof. "
                 if "prior_study" in job["planning"]
                 else ""
             )

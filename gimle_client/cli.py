@@ -257,6 +257,13 @@ def main() -> int:
         action="store_true",
         help="Include the previous shared comparison in planning. May quote private notes.",
     )
+    research.add_argument(
+        "--studies",
+        type=int,
+        choices=range(1, 6),
+        default=1,
+        help="Maximum studies sharing the proof budget. Requires --decompose and 2 or more rounds per study, up to 20 rounds total.",
+    )
     research.add_argument("--rounds", type=int, default=1, choices=range(1, 21))
     research.add_argument(
         "--mixed",
@@ -588,6 +595,17 @@ def main() -> int:
                             parser.error("Use --reuse-from with --decompose")
                         limits["reuse_from"] = str(args.reuse_from)
                         route = "/v1/odin/research/reuse"
+                    if args.studies > 1:
+                        if (
+                            not args.decompose
+                            or args.rounds < 2
+                            or args.rounds * args.studies > 20
+                        ):
+                            parser.error(
+                                "Campaigns need --decompose and at least two rounds per study, up to 20 total"
+                            )
+                        limits["studies"] = args.studies
+                        route = "/v1/odin/research/campaign"
                     if args.subgoal:
                         provers = {
                             letter
@@ -714,6 +732,7 @@ def main() -> int:
             "/v1/odin/research/subgoals",
             "/v1/odin/research/decompose",
             "/v1/odin/research/reuse",
+            "/v1/odin/research/campaign",
         }:
             print(
                 "Team strategies require a newer Gimle API. No study was submitted.",
