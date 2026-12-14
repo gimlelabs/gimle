@@ -75,6 +75,7 @@ def test_research_runner(tmp_path, mixed, memory):
         "roles",
         "subgoals",
         "decompose",
+        "reuse",
     ],
 )
 @pytest.mark.parametrize("acknowledged", [False, True])
@@ -93,7 +94,9 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
 
     def submit(request):
         assert request.url.path == "/v1/odin/research" + (
-            "/decompose"
+            "/reuse"
+            if limited == "reuse"
+            else "/decompose"
             if limited == "decompose"
             else "/subgoals"
             if limited == "subgoals"
@@ -114,7 +117,9 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
         payload = json.loads(request.content)
         assert payload["context"]["project"]["path"] == "Proof.lean"
         assert payload["context"]["source"] == "import Batteries\n"
-        if limited == "decompose":
+        if limited == "reuse":
+            assert payload["reuse_from"] == "00000000-0000-0000-0000-000000000001"
+        if limited in {"decompose", "reuse"}:
             assert (
                 payload["decompose"]
                 and "strategies" not in payload
@@ -212,7 +217,7 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
         )
         + (
             ["--role", "prover", "--role", "prover", "--role", "observer"]
-            if limited in {"roles", "subgoals", "decompose"}
+            if limited in {"roles", "subgoals", "decompose", "reuse"}
             else []
         )
         + (
@@ -222,13 +227,18 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
         )
         + (
             ["--decompose", "--objective", "True", "--proof-budget", "3"]
-            if limited == "decompose"
+            + (
+                ["--reuse-from", "00000000-0000-0000-0000-000000000001"]
+                if limited == "reuse"
+                else []
+            )
+            if limited in {"decompose", "reuse"}
             else []
         )
         + (["--proof-budget", "7"] if limited == "budget" else []),
     )
     if (
-        limited in {"strategies", "adaptive", "roles", "subgoals", "decompose"}
+        limited in {"strategies", "adaptive", "roles", "subgoals", "decompose", "reuse"}
         and not acknowledged
     ):
         assert cli.main() == 1

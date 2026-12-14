@@ -146,6 +146,13 @@ final objective. Glitnir must accept each dependency before Odin uses it.
 Teams record notes while the proof graph runs. The planner can also
 replace a false conjecture.
 
+With v0.1.37, add `--reuse-from ROUND_UUID` to `--decompose` to start
+a separate study using one of your completed comparisons. Use the same
+saved Lean context. Teams receive the shared comparison notes, typed
+observations (including dead ends) and checked statements. Private notebooks
+stay in the original study. Exact reusable proofs do not cost a new attempt.
+The new study has its own budget.
+
 With v0.1.36, each prover team can propose a fallback method during
 review. At the round boundary Odin first considers the comparison's
 recommendation. After rejection or a missing proof it can also use the

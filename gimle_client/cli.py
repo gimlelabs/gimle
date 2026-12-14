@@ -185,6 +185,11 @@ def main() -> int:
         command.add_argument("--request-id", type=UUID)
     research.add_argument("--problem", required=True)
     research.add_argument(
+        "--reuse-from",
+        type=UUID,
+        help="Use shared comparison notes and checked lemmas from a finished round in the same Lean context with --decompose.",
+    )
+    research.add_argument(
         "--objective", help="Exact single-line Lean goal for stopping early"
     )
     research.add_argument(
@@ -578,6 +583,11 @@ def main() -> int:
                             )
                         limits["decompose"] = True
                         route = "/v1/odin/research/decompose"
+                    if args.reuse_from:
+                        if not args.decompose:
+                            parser.error("Use --reuse-from with --decompose")
+                        limits["reuse_from"] = str(args.reuse_from)
+                        route = "/v1/odin/research/reuse"
                     if args.subgoal:
                         provers = {
                             letter
@@ -703,6 +713,7 @@ def main() -> int:
             "/v1/odin/research/roles",
             "/v1/odin/research/subgoals",
             "/v1/odin/research/decompose",
+            "/v1/odin/research/reuse",
         }:
             print(
                 "Team strategies require a newer Gimle API. No study was submitted.",
