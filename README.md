@@ -99,6 +99,23 @@ team and 1–20 rounds. The upper bound per round is one comparison plus
 usage before starting. A single runner processes assignments sequentially.
 Use separate runner keys for concurrent teams.
 
+To assign different approaches to the same problem, add one `--strategy`
+per team to `gimle odin research`, in team order. For example, use
+`--teams 2 --strategy "Factor the sum" --strategy "Study odd divisors"`.
+Choose distinct single-line approaches of up to 400 characters. Team A keeps
+the first approach and Team B the second across rounds, even when agents
+switch. The comparison sees both approaches and can share findings in the
+next round. This requires an API supporting strategies and an Odin research
+runner at v0.1.31 or later. Omit the flags to let teams choose.
+
+For lemmas proposed by a guided team, run `gimle-odin --codex --research`
+on a compatible API. Prover gets the team's approach and asks Codex to use
+it or return no proof. Glitnir checks the theorem. To assess the method,
+compare the requested approach with the Lean proof on the run page.
+Different guided teams may each use a proof attempt on the same proposition
+within a round, subject to the study budget and stopping conditions.
+Shared graph goals and standalone submissions are unaffected.
+
 Add `--max-parallel 2 --round-minutes 30` to `gimle odin research` for two
 concurrent Odin jobs and a 30-minute deadline per round. Both flags are optional.
 Use 1–8 jobs and 1–120 minutes. Each notebook turn or Prover run uses one slot.
