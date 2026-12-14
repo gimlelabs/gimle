@@ -832,3 +832,27 @@ def test_decompose(monkeypatch):
     assert planning.planning_report(data)["assignments"] == goals
     goals["A"] = "False"
     assert planning.planning_report(data)["failed"]
+
+
+def test_split(monkeypatch):
+    """Only refine the server-selected parent within the offered budget."""
+    monkeypatch.setattr(odin_runner, "codex_command", lambda **kw: ("test",))
+    data = {
+        "problem": "pair",
+        "plan": {"objective": "True ∧ 1 = 1"},
+        "provers": {"A": "first", "B": "second"},
+        "locked": {"A": "True"},
+        "outcomes": {"A": {"proposition": "True"}, "B": {"proposition": "1 = 1"}},
+        "usage": {"remaining": 4},
+    }
+    reply = {"children": ["2 = 2", "3 = 3"]}
+    monkeypatch.setattr(
+        odin_runner, "suggest", lambda *a, **kw: {"proof": json.dumps(reply)}
+    )
+    assert planning.planning_report(data)["failed"]
+    data["split_team"] = "B"
+    assert planning.planning_report(data)["children"] == reply["children"]
+    assert "children" in odin_runner._agent_input({"planning": data}, True).decode()
+    for bad in [["True", "4 = 4"], ["1 = 1", "2 = 2"], ["2 = 2"]]:
+        reply["children"] = bad
+        assert planning.planning_report(data)["failed"]
