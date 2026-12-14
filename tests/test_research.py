@@ -589,3 +589,20 @@ def test_assigned_prompts():
     }
     prompt = _agent_input({"research": task}, True).decode().splitlines()[0]
     assert "automatic" in prompt and 'set "use_run"' not in prompt
+
+
+def test_prerequisite_guidance():
+    """Composition must take precedence over a stale direct proof strategy."""
+    from gimle_client.odin_runner import _agent_input
+
+    job = {
+        "theorem": "join",
+        "proposition": "P → (P → Q) → Q",
+        "proof_strategy": "Recompute all residues",
+    }
+    assert "verified prerequisites" not in _agent_input(job, True).decode()
+    job["prerequisite_count"] = 2
+    prompt = _agent_input(job, True).decode()
+    assert "first 2" in prompt and "verified prerequisites" in prompt
+    assert "Recompute all residues" not in prompt
+    assert "verified prerequisites" not in _agent_input(job, False).decode()
