@@ -108,6 +108,35 @@ switch. The comparison sees both approaches and can share findings in the
 next round. This requires an API supporting strategies and an Odin research
 runner at v0.1.31 or later. Omit the flags to let teams choose.
 
+### Adaptive rounds (development version 0.1.32)
+
+Use `--adaptive` when you want the comparison agent to review evidence and
+redirect teams in later rounds. Give each team a distinct strategy, set
+`--objective` and `--proof-budget`, and leave `--auto-plan` off. For example,
+add these options to a research submission in a prepared Lean project.
+
+```sh
+--teams 3 --rounds 2 --proof-budget 4 --adaptive \
+  --objective '∀ n : Nat, n + 0 = n ∧ 0 + n = n' \
+  --strategy 'Prove the left equality by reduction' \
+  --strategy 'Prove the right equality by induction' \
+  --strategy 'Explore a common recursion argument'
+```
+
+The Codex comparison receives up to 2,000 characters of each eligible
+checked team proof. It can describe the method, explain where an approach
+stalled and suggest a replacement. These are agent judgments. Glitnir
+verifies the Lean statements. A pause defers changes until continuation.
+
+The comparison can nominate one checked result per team. If at least two
+teams supply distinct eligible propositions, Odin can spend one remaining
+attempt in the next round proving the original objective from them.
+Glitnir checks the resulting proof with the actual prerequisite terms.
+No extra budget is added. A successful check alone cannot establish that
+every supplied lemma was necessary.
+
+### Guided team proofs
+
 For lemmas proposed by a guided team, run `gimle-odin --codex --research`
 on a compatible API. Prover gets the team's approach and asks Codex to use
 it or return no proof. Glitnir checks the theorem. To assess the method,

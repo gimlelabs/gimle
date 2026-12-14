@@ -192,6 +192,11 @@ def main() -> int:
         action="append",
         help="Repeat once per team in A–D order, up to 400 characters each",
     )
+    research.add_argument(
+        "--adaptive",
+        action="store_true",
+        help="Review checked proof excerpts, redirect stalled teams and combine verified team lemmas in later rounds",
+    )
     research.add_argument("--teams", type=int, default=2, choices=range(2, 5))
     research.add_argument("--exchanges", type=int, default=0, choices=range(5))
     research.add_argument("--lemmas", type=int, default=1, choices=[1, 2])
@@ -518,6 +523,18 @@ def main() -> int:
                         if len(args.strategy) != args.teams:
                             parser.error("Provide --strategy once per team")
                         route = "/v1/odin/research/strategies"
+                    if args.adaptive:
+                        if (
+                            not args.strategy
+                            or not args.objective
+                            or not args.proof_budget
+                            or args.auto_plan
+                        ):
+                            parser.error(
+                                "--adaptive requires --strategy per team, --objective and --proof-budget, without --auto-plan"
+                            )
+                        route = "/v1/odin/research/adaptive"
+                        limits["adaptive"] = True
                     response = client.post(
                         route,
                         headers=headers,
@@ -599,10 +616,10 @@ def main() -> int:
                 result = response.json()
             print(json.dumps(result))
     except httpx.HTTPStatusError as error:
-        if (
-            error.response.status_code in {404, 405}
-            and error.request.url.path == "/v1/odin/research/strategies"
-        ):
+        if error.response.status_code in {404, 405} and error.request.url.path in {
+            "/v1/odin/research/strategies",
+            "/v1/odin/research/adaptive",
+        }:
             print(
                 "Team strategies require a newer Gimle API. No study was submitted.",
                 file=sys.stderr,

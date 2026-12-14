@@ -63,7 +63,8 @@ def test_research_runner(tmp_path, mixed, memory):
 
 
 @pytest.mark.parametrize(
-    "limited", [False, True, "unsupported", "budget", "planned", "strategies"]
+    "limited",
+    [False, True, "unsupported", "budget", "planned", "strategies", "adaptive"],
 )
 @pytest.mark.parametrize("acknowledged", [False, True])
 def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limited):
@@ -81,7 +82,9 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
 
     def submit(request):
         assert request.url.path == "/v1/odin/research" + (
-            "/strategies"
+            "/adaptive"
+            if limited == "adaptive"
+            else "/strategies"
             if limited == "strategies"
             else "/planned"
             if limited == "planned"
@@ -94,7 +97,8 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
         payload = json.loads(request.content)
         assert payload["context"]["project"]["path"] == "Proof.lean"
         assert payload["context"]["source"] == "import Batteries\n"
-        if limited == "strategies":
+        if limited in {"strategies", "adaptive"}:
+            assert bool(payload.get("adaptive")) == (limited == "adaptive")
             assert payload["strategies"] == ["Parity", "Induction", "Examples"]
             if not acknowledged:
                 return httpx.Response(405)
@@ -154,7 +158,7 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
                 "--strategy",
                 "Examples",
             ]
-            if limited == "strategies"
+            if limited in {"strategies", "adaptive"}
             else []
         )
         + (["--max-parallel", "2", "--round-minutes", "15"] if limited else [])
@@ -170,9 +174,14 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
             if limited == "planned"
             else []
         )
+        + (
+            ["--adaptive", "--objective", "True", "--proof-budget", "7"]
+            if limited == "adaptive"
+            else []
+        )
         + (["--proof-budget", "7"] if limited == "budget" else []),
     )
-    if limited == "strategies" and not acknowledged:
+    if limited in {"strategies", "adaptive"} and not acknowledged:
         assert cli.main() == 1
         assert "No study was submitted" in capsys.readouterr().err
         return
@@ -467,3 +476,33 @@ def test_reject_unexpected_strategy(enabled, agent):
             use_codex=agent == "Codex",
             research=enabled,
         )
+
+
+def test_adaptive_comparison():
+    """Only an enabled comparison can return a change or nominate a proof."""
+    from gimle_client.odin_runner import _agent_input, _report
+
+    task = {
+        "phase": "compare",
+        "strategies": {"A": "Parity", "B": "Induction"},
+        "evidence": [],
+    }
+    prompt = _agent_input({"research": task}, True).decode()
+    assert "next_strategy" in prompt and "use_run" in prompt
+    item = {
+        "method": "Unknown",
+        "reason": "No proof\nNo result",
+        "next_strategy": "Factor",
+    }
+    payload = json.dumps({"notes": "ok", "assessments": {"A": item}})
+    assert _report("compare", payload, memory=True, teams={"A", "B"})[
+        "assessments"
+    ] == {"A": item}
+    assert "assessments" not in _report("compare", payload, memory=True)
+    assert "assessments" not in _report(
+        "review", payload, memory=True, teams={"A", "B"}
+    )
+    assert _report("compare", payload, memory=True, teams={"B", "C"}) == {"notes": "ok"}
+    assert _report(
+        "compare", json.dumps({"notes": "bad\0"}), memory=True, teams={"A", "B"}
+    ) == {"failure": "agent_error"}
