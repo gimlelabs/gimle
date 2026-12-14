@@ -161,6 +161,31 @@ def _generate(
     return graph
 
 
+def _decompose(snapshot: dict, metrics: dict) -> dict:
+    """Let Codex assign one closed Lean proposition per prover."""
+    response = odin_runner.suggest(
+        odin_runner.codex_command(planning=True),
+        {"planning": snapshot, "report_usage": True},
+        codex=True,
+    )
+    if "usage" in response:
+        metrics["usage"] = response["usage"]
+    goals = json.loads(response["proof"])["assignments"]
+    if not isinstance(goals, dict) or set(goals) != set(snapshot["provers"]):
+        raise ValueError("Missing or extra prover assignment")
+    assignments = {
+        team: Goal(theorem=team, proposition=prop).proposition.strip()
+        for team, prop in goals.items()
+    }
+    if (
+        len(set(assignments.values())) != len(assignments)
+        or snapshot["plan"]["objective"].strip() in assignments.values()
+        or not snapshot["locked"].items() <= assignments.items()
+    ):
+        raise ValueError("Invalid replacement assignment")
+    return {"notes": "Team assignments ready.", "assignments": assignments, **metrics}
+
+
 def planning_report(snapshot: dict) -> dict:
     """Turn a scoped assignment into a graph without using an owner API key."""
     metrics: dict = {}
@@ -168,6 +193,8 @@ def planning_report(snapshot: dict) -> dict:
         remaining = snapshot["usage"]["remaining"]
         if type(remaining) is not int or remaining <= 0:
             raise ValueError("Missing proof budget")
+        if "provers" in snapshot:
+            return _decompose(snapshot, metrics)
         offers = {item["proposition"]: item["run"] for item in snapshot["reusable"]}
         previous = snapshot.get("previous_round")
         feedback = None
@@ -186,7 +213,7 @@ def planning_report(snapshot: dict) -> dict:
             feedback,
             metrics,
         )
-    except (ValueError, KeyError, TypeError, OSError):
+    except (ValueError, KeyError, TypeError, OSError, RecursionError):
         return {
             "notes": "Codex could not prepare a valid plan.",
             "failed": True,

@@ -808,3 +808,27 @@ def test_pending_runner_blocks_local_call(status):
         planning.plan(
             client, {}, uuid4(), 4, False, snapshot={"planning_status": status}
         )
+
+
+def test_decompose(monkeypatch):
+    """Planner cannot substitute a different proposition for a checked team."""
+    monkeypatch.setattr(odin_runner, "codex_command", lambda **kw: ("test",))
+
+    data = {
+        "problem": "pair",
+        "plan": {"objective": "True ∧ 1 = 1"},
+        "provers": {"A": "First", "B": "Second"},
+        "locked": {"A": "True"},
+        "usage": {"remaining": 2},
+        "reusable": [],
+    }
+
+    def suggest(command, job, **kwargs):
+        assert "independent" in planning.odin_runner._agent_input(job, True).decode()
+        return {"proof": json.dumps({"assignments": goals})}
+
+    monkeypatch.setattr(planning.odin_runner, "suggest", suggest)
+    goals = {"A": "True", "B": "1 = 1"}
+    assert planning.planning_report(data)["assignments"] == goals
+    goals["A"] = "False"
+    assert planning.planning_report(data)["failed"]

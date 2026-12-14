@@ -192,6 +192,28 @@ def main() -> int:
         action="append",
         help="Repeat once per team in A–D order, up to 400 characters each",
     )
+    research.add_argument(
+        "--adaptive",
+        action="store_true",
+        help="Review checked proof excerpts, redirect stalled teams and combine verified team lemmas in later rounds",
+    )
+    research.add_argument(
+        "--role",
+        choices=("prover", "observer", "synthesis"),
+        action="append",
+        help="Repeat per adaptive team in order. At least two provers, at most one synthesis team.",
+    )
+    research.add_argument(
+        "--subgoal",
+        action="append",
+        metavar="TEAM=PROP",
+        help="Assign one Lean proposition per adaptive prover only. Use --rounds 2 for automatic synthesis or continue manually, e.g. --subgoal 'A=1 = 1'",
+    )
+    research.add_argument(
+        "--decompose",
+        action="store_true",
+        help="Let Codex assign one subgoal per prover and revise unfinished goals. Use --rounds 2 or more for synthesis. Start the runner with --codex --research --auto-plan.",
+    )
     research.add_argument("--teams", type=int, default=2, choices=range(2, 5))
     research.add_argument("--exchanges", type=int, default=0, choices=range(5))
     research.add_argument("--lemmas", type=int, default=1, choices=[1, 2])
@@ -518,6 +540,82 @@ def main() -> int:
                         if len(args.strategy) != args.teams:
                             parser.error("Provide --strategy once per team")
                         route = "/v1/odin/research/strategies"
+                    if args.adaptive and not args.decompose:
+                        if (
+                            not args.strategy
+                            or not args.objective
+                            or not args.proof_budget
+                            or args.auto_plan
+                        ):
+                            parser.error(
+                                "--adaptive requires --strategy per team, --objective and --proof-budget, without --auto-plan"
+                            )
+                        route = "/v1/odin/research/adaptive"
+                        limits["adaptive"] = True
+                    if args.role:
+                        if (
+                            not (args.adaptive or args.decompose)
+                            or len(args.role) != args.teams
+                            or args.role.count("prover") < 2
+                            or args.role.count("synthesis") > 1
+                        ):
+                            parser.error(
+                                "Use --adaptive or --decompose and one --role per team with at least two provers and at most one synthesis team"
+                            )
+                        route = "/v1/odin/research/roles"
+                        limits["roles"] = args.role
+                    if args.decompose:
+                        count = args.role.count("prover") if args.role else args.teams
+                        if (
+                            args.subgoal
+                            or args.auto_plan
+                            or not args.objective
+                            or (args.proof_budget or 0) <= count
+                            or args.lemmas != 1
+                        ):
+                            parser.error(
+                                "Use --decompose with --objective, one proposal per team and an extra attempt for synthesis. Omit --subgoal and --auto-plan."
+                            )
+                        limits["decompose"] = True
+                        route = "/v1/odin/research/decompose"
+                    if args.subgoal:
+                        provers = {
+                            letter
+                            for letter, role in zip(
+                                "ABCD",
+                                args.role or ["prover"] * args.teams,
+                                strict=False,
+                            )
+                            if role == "prover"
+                        }
+                        goals = {}
+                        for assignment in args.subgoal:
+                            team, _, prop = assignment.partition("=")
+                            prop = prop.strip()
+                            if (
+                                team not in provers
+                                or team in goals
+                                or not prop
+                                or len(prop) > 1500
+                                or any(c in prop for c in "\r\n")
+                                or prop in goals.values()
+                                or prop == (args.objective or "").strip()
+                            ):
+                                parser.error(
+                                    "Use --subgoal TEAM=PROP with distinct single-line subgoals for each prover"
+                                )
+                            goals[team] = prop
+                        if (
+                            not args.adaptive
+                            or set(goals) != provers
+                            or args.lemmas != 1
+                            or args.proof_budget <= len(goals)
+                        ):
+                            parser.error(
+                                "Assign every adaptive prover a subgoal, use --lemmas 1 and allow one extra proof attempt for synthesis"
+                            )
+                        route = "/v1/odin/research/subgoals"
+                        limits["subgoals"] = goals
                     response = client.post(
                         route,
                         headers=headers,
@@ -599,10 +697,13 @@ def main() -> int:
                 result = response.json()
             print(json.dumps(result))
     except httpx.HTTPStatusError as error:
-        if (
-            error.response.status_code in {404, 405}
-            and error.request.url.path == "/v1/odin/research/strategies"
-        ):
+        if error.response.status_code in {404, 405} and error.request.url.path in {
+            "/v1/odin/research/strategies",
+            "/v1/odin/research/adaptive",
+            "/v1/odin/research/roles",
+            "/v1/odin/research/subgoals",
+            "/v1/odin/research/decompose",
+        }:
             print(
                 "Team strategies require a newer Gimle API. No study was submitted.",
                 file=sys.stderr,

@@ -63,7 +63,19 @@ def test_research_runner(tmp_path, mixed, memory):
 
 
 @pytest.mark.parametrize(
-    "limited", [False, True, "unsupported", "budget", "planned", "strategies"]
+    "limited",
+    [
+        False,
+        True,
+        "unsupported",
+        "budget",
+        "planned",
+        "strategies",
+        "adaptive",
+        "roles",
+        "subgoals",
+        "decompose",
+    ],
 )
 @pytest.mark.parametrize("acknowledged", [False, True])
 def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limited):
@@ -81,7 +93,15 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
 
     def submit(request):
         assert request.url.path == "/v1/odin/research" + (
-            "/strategies"
+            "/decompose"
+            if limited == "decompose"
+            else "/subgoals"
+            if limited == "subgoals"
+            else "/roles"
+            if limited == "roles"
+            else "/adaptive"
+            if limited == "adaptive"
+            else "/strategies"
             if limited == "strategies"
             else "/planned"
             if limited == "planned"
@@ -94,7 +114,22 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
         payload = json.loads(request.content)
         assert payload["context"]["project"]["path"] == "Proof.lean"
         assert payload["context"]["source"] == "import Batteries\n"
-        if limited == "strategies":
+        if limited == "decompose":
+            assert (
+                payload["decompose"]
+                and "strategies" not in payload
+                and payload["roles"][-1] == "observer"
+            )
+            if not acknowledged:
+                return httpx.Response(405)
+        elif limited in {"strategies", "adaptive", "roles", "subgoals"}:
+            assert bool(payload.get("adaptive")) == (
+                limited in {"adaptive", "roles", "subgoals"}
+            )
+            if limited == "subgoals":
+                assert payload["subgoals"] == {"A": "1 = 1", "B": "2 = 2"}
+            if limited == "roles":
+                assert payload["roles"] == ["prover", "prover", "observer"]
             assert payload["strategies"] == ["Parity", "Induction", "Examples"]
             if not acknowledged:
                 return httpx.Response(405)
@@ -154,7 +189,7 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
                 "--strategy",
                 "Examples",
             ]
-            if limited == "strategies"
+            if limited in {"strategies", "adaptive", "roles", "subgoals"}
             else []
         )
         + (["--max-parallel", "2", "--round-minutes", "15"] if limited else [])
@@ -170,9 +205,32 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
             if limited == "planned"
             else []
         )
+        + (
+            ["--adaptive", "--objective", "True", "--proof-budget", "7"]
+            if limited in {"adaptive", "roles", "subgoals"}
+            else []
+        )
+        + (
+            ["--role", "prover", "--role", "prover", "--role", "observer"]
+            if limited in {"roles", "subgoals", "decompose"}
+            else []
+        )
+        + (
+            ["--subgoal", "A=1 = 1", "--subgoal", "B=2 = 2"]
+            if limited == "subgoals"
+            else []
+        )
+        + (
+            ["--decompose", "--objective", "True", "--proof-budget", "3"]
+            if limited == "decompose"
+            else []
+        )
         + (["--proof-budget", "7"] if limited == "budget" else []),
     )
-    if limited == "strategies" and not acknowledged:
+    if (
+        limited in {"strategies", "adaptive", "roles", "subgoals", "decompose"}
+        and not acknowledged
+    ):
         assert cli.main() == 1
         assert "No study was submitted" in capsys.readouterr().err
         return
@@ -467,3 +525,67 @@ def test_reject_unexpected_strategy(enabled, agent):
             use_codex=agent == "Codex",
             research=enabled,
         )
+
+
+def test_adaptive_comparison():
+    """Only an enabled comparison can return a change or nominate a proof."""
+    from gimle_client.odin_runner import _agent_input, _report
+
+    task = {
+        "phase": "compare",
+        "strategies": {"A": "Parity", "B": "Induction"},
+        "evidence": [],
+    }
+    prompt = _agent_input({"research": task}, True).decode()
+    assert "next_strategy" in prompt and "use_run" in prompt
+    item = {
+        "method": "Unknown",
+        "reason": "No proof\nNo result",
+        "next_strategy": "Factor",
+    }
+    payload = json.dumps({"notes": "ok", "assessments": {"A": item}})
+    assert _report("compare", payload, memory=True, teams={"A", "B"})[
+        "assessments"
+    ] == {"A": item}
+    assert "assessments" not in _report("compare", payload, memory=True)
+    assert "assessments" not in _report(
+        "review", payload, memory=True, teams={"A", "B"}
+    )
+    assert _report("compare", payload, memory=True, teams={"B", "C"}) == {"notes": "ok"}
+    assert _report(
+        "compare", json.dumps({"notes": "bad\0"}), memory=True, teams={"A", "B"}
+    ) == {"failure": "agent_error"}
+
+
+@pytest.mark.parametrize("role", ["observer", "synthesis"])
+def test_notes_only_role(role):
+    """Review instructions never solicit an independent lemma from these roles."""
+    from gimle_client.odin_runner import _agent_input
+
+    for phase in ("review", "followup"):
+        task = {
+            "phase": phase,
+            "role": role,
+            "objective": "True",
+            "memory_enabled": True,
+        }
+        instruction = _agent_input({"research": task}, True).decode().splitlines()[0]
+        assert "notes only" in instruction and "propose it verbatim" not in instruction
+        assert "different lemma" not in instruction
+
+
+def test_assigned_prompts():
+    """Assigned targets replace agent selection and comparison nominations."""
+    from gimle_client.odin_runner import _agent_input
+
+    task = {"phase": "review", "objective": "True", "subgoal": "1 = 1"}
+    prompt = _agent_input({"research": task}, True).decode().splitlines()[0]
+    assert "subgoal" in prompt and "propose it verbatim" not in prompt
+    task = {
+        "phase": "compare",
+        "strategies": {"A": "A", "B": "B"},
+        "subgoals": {"A": "True", "B": "False"},
+        "evidence": [],
+    }
+    prompt = _agent_input({"research": task}, True).decode().splitlines()[0]
+    assert "automatic" in prompt and 'set "use_run"' not in prompt

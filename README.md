@@ -108,6 +108,93 @@ switch. The comparison sees both approaches and can share findings in the
 next round. This requires an API supporting strategies and an Odin research
 runner at v0.1.31 or later. Omit the flags to let teams choose.
 
+### Automatic team decomposition (development version 0.1.32)
+
+Use a prepared Lean checkout and start the research runner with
+`gimle-odin --codex --research --auto-plan --project proofs=. --prompt-key`.
+Keep a Glitnir worker connected to the same project. With a saved
+`Proof.lean` whose first line is an import, try
+
+```sh
+gimle odin research Proof.lean --project proofs --project-root . --after-line 1 \
+  --problem 'Show both left and right addition by zero for natural numbers.' \
+  --objective '∀ n : Nat, n + 0 = n ∧ 0 + n = n' \
+  --decompose --teams 3 --role prover --role prover --role synthesis \
+  --rounds 3 --proof-budget 4
+```
+
+The runner flag `--auto-plan` allows Codex to plan. On submission use
+`--decompose` alone to have Codex assign the teams. You can provide one
+strategy per team or let Odin use defaults. Include relevant imports in
+the problem description. This planning call receives the problem,
+objective, prover strategies, remaining budget and previous assignment
+outcomes, without the contents of the checkout or team notebooks.
+
+Each prover gets one closed assignment. Once Glitnir checks a proof, later
+plans must preserve that assignment. Codex can revise unfinished ones
+within the round and attempt limits. A failed planning turn leaves teams
+taking notes only. Allow one attempt per prover and one for synthesis,
+plus extra attempts for revisions. The next round after successful checks
+combines the proofs. Extending a completed batch keeps assignments fixed.
+
+### Adaptive rounds (development version 0.1.32)
+
+Use `--adaptive` when you want the comparison agent to review evidence and
+redirect teams in later rounds. Give each team a distinct strategy, set
+`--objective` and `--proof-budget`, and leave `--auto-plan` off. For example,
+add these options to a research submission in a prepared Lean project.
+
+```sh
+--teams 3 --rounds 2 --proof-budget 4 --adaptive \
+  --objective '∀ n : Nat, n + 0 = n ∧ 0 + n = n' \
+  --strategy 'Prove the left equality by reduction' \
+  --strategy 'Prove the right equality by induction' \
+  --role prover --role prover --role observer \
+  --strategy 'Look for counterexamples in small cases'
+```
+
+Specify one `--role` per team in the same order as the strategies, or
+omit all roles to make every team a prover. Choose at least two provers.
+Observers contribute notes only. One optional `synthesis` team can also
+contribute notes and its strategy guides the combined proof. Start a
+role-aware research runner for these studies.
+
+In open research with three or more attempts, Odin holds one for
+combining proofs. Provers can use the last attempt if the next round
+opens without a viable combination.
+
+To assign the two halves of the example above, also pass these options.
+
+```sh
+--subgoal 'A=∀ n : Nat, n + 0 = n' --subgoal 'B=∀ n : Nat, 0 + n = n'
+```
+
+Supply one distinct single-line proposition per prover. Omit observers
+and the optional synthesis team. Use `--lemmas 1` (the default) and allow
+one attempt per prover plus one for synthesis. The API submits each
+assigned proposition after review even if an agent suggests a different
+lemma. Assignments carry over when strategies change.
+
+Once every assignment has been checked, Odin supplies all of the checked
+terms to the final proof in the next round. Choose at least two rounds
+for automatic synthesis, or continue manually. The final attempt stays
+reserved. Allow extra attempts and rounds for retries. Assigned studies
+require an updated API and research runner and do not accept manual graphs.
+
+The Codex comparison receives up to 2,000 characters of each eligible
+checked team proof. It can describe the method, explain where an approach
+stalled and suggest a replacement. These are agent judgments. Glitnir
+verifies the Lean statements. A pause defers changes until continuation.
+
+Without assignments, the comparison can nominate one checked result per team. If at least two
+teams supply distinct eligible propositions, Odin can spend one remaining
+attempt in the next round proving the original objective from them.
+Glitnir checks the resulting proof with the actual prerequisite terms.
+No extra budget is added. A successful check alone cannot establish that
+every supplied lemma was necessary.
+
+### Guided team proofs
+
 For lemmas proposed by a guided team, run `gimle-odin --codex --research`
 on a compatible API. Prover gets the team's approach and asks Codex to use
 it or return no proof. Glitnir checks the theorem. To assess the method,
