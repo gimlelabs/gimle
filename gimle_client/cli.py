@@ -187,6 +187,11 @@ def main() -> int:
     research.add_argument(
         "--objective", help="Exact single-line Lean goal for stopping early"
     )
+    research.add_argument(
+        "--strategy",
+        action="append",
+        help="Repeat once per team in A–D order, up to 400 characters each",
+    )
     research.add_argument("--teams", type=int, default=2, choices=range(2, 5))
     research.add_argument("--exchanges", type=int, default=0, choices=range(5))
     research.add_argument("--lemmas", type=int, default=1, choices=[1, 2])
@@ -509,6 +514,10 @@ def main() -> int:
                         route += "/budgeted"
                     elif limits:
                         route += "/bounded"
+                    if args.strategy:
+                        if len(args.strategy) != args.teams:
+                            parser.error("Provide --strategy once per team")
+                        route = "/v1/odin/research/strategies"
                     response = client.post(
                         route,
                         headers=headers,
@@ -519,6 +528,7 @@ def main() -> int:
                             "objective": args.objective,
                             "context": context,
                             "teams": args.teams,
+                            **({"strategies": args.strategy} if args.strategy else {}),
                             "exchanges": args.exchanges,
                             "lemmas": args.lemmas,
                             "retry_turns": args.retry_turns,
@@ -589,6 +599,15 @@ def main() -> int:
                 result = response.json()
             print(json.dumps(result))
     except httpx.HTTPStatusError as error:
+        if (
+            error.response.status_code in {404, 405}
+            and error.request.url.path == "/v1/odin/research/strategies"
+        ):
+            print(
+                "Team strategies require a newer Gimle API. No study was submitted.",
+                file=sys.stderr,
+            )
+            return 1
         if error.response.status_code in {404, 405} and error.request.url.path in {
             "/v1/odin/research/bounded",
             "/v1/odin/research/planned",
