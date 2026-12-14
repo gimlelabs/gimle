@@ -130,16 +130,34 @@ Observers contribute notes only. One optional `synthesis` team can also
 contribute notes and its strategy guides the combined proof. Start a
 role-aware research runner for these studies.
 
-With three or more attempts, Odin holds one for combining proofs. If the
-last attempt is still available and the next round opens without a viable
-combination, it becomes available to provers.
+In open research with three or more attempts, Odin holds one for
+combining proofs. Provers can use the last attempt if the next round
+opens without a viable combination.
+
+To assign the two halves of the example above, also pass these options.
+
+```sh
+--subgoal 'A=∀ n : Nat, n + 0 = n' --subgoal 'B=∀ n : Nat, 0 + n = n'
+```
+
+Supply one distinct single-line proposition per prover. Omit observers
+and the optional synthesis team. Use `--lemmas 1` (the default) and allow
+one attempt per prover plus one for synthesis. The API submits each
+assigned proposition after review even if an agent suggests a different
+lemma. Assignments carry over when strategies change.
+
+Once every assignment has been checked, Odin supplies all of the checked
+terms to the final proof in the next round. Choose at least two rounds
+for automatic synthesis, or continue manually. The final attempt stays
+reserved. Allow extra attempts and rounds for retries. Assigned studies
+require an updated API and research runner and do not accept manual graphs.
 
 The Codex comparison receives up to 2,000 characters of each eligible
 checked team proof. It can describe the method, explain where an approach
 stalled and suggest a replacement. These are agent judgments. Glitnir
 verifies the Lean statements. A pause defers changes until continuation.
 
-The comparison can nominate one checked result per team. If at least two
+Without assignments, the comparison can nominate one checked result per team. If at least two
 teams supply distinct eligible propositions, Odin can spend one remaining
 attempt in the next round proving the original objective from them.
 Glitnir checks the resulting proof with the actual prerequisite terms.

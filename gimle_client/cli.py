@@ -203,6 +203,12 @@ def main() -> int:
         action="append",
         help="Repeat per adaptive team in order. At least two provers, at most one synthesis team.",
     )
+    research.add_argument(
+        "--subgoal",
+        action="append",
+        metavar="TEAM=PROP",
+        help="Assign one Lean proposition per adaptive prover only. Use --rounds 2 for automatic synthesis or continue manually, e.g. --subgoal 'A=1 = 1'",
+    )
     research.add_argument("--teams", type=int, default=2, choices=range(2, 5))
     research.add_argument("--exchanges", type=int, default=0, choices=range(5))
     research.add_argument("--lemmas", type=int, default=1, choices=[1, 2])
@@ -553,6 +559,44 @@ def main() -> int:
                             )
                         route = "/v1/odin/research/roles"
                         limits["roles"] = args.role
+                    if args.subgoal:
+                        provers = {
+                            letter
+                            for letter, role in zip(
+                                "ABCD",
+                                args.role or ["prover"] * args.teams,
+                                strict=False,
+                            )
+                            if role == "prover"
+                        }
+                        goals = {}
+                        for assignment in args.subgoal:
+                            team, _, prop = assignment.partition("=")
+                            prop = prop.strip()
+                            if (
+                                team not in provers
+                                or team in goals
+                                or not prop
+                                or len(prop) > 1500
+                                or any(c in prop for c in "\r\n")
+                                or prop in goals.values()
+                                or prop == (args.objective or "").strip()
+                            ):
+                                parser.error(
+                                    "Use --subgoal TEAM=PROP with distinct single-line subgoals for each prover"
+                                )
+                            goals[team] = prop
+                        if (
+                            not args.adaptive
+                            or set(goals) != provers
+                            or args.lemmas != 1
+                            or args.proof_budget <= len(goals)
+                        ):
+                            parser.error(
+                                "Assign every adaptive prover a subgoal, use --lemmas 1 and allow one extra proof attempt for synthesis"
+                            )
+                        route = "/v1/odin/research/subgoals"
+                        limits["subgoals"] = goals
                     response = client.post(
                         route,
                         headers=headers,
@@ -638,6 +682,7 @@ def main() -> int:
             "/v1/odin/research/strategies",
             "/v1/odin/research/adaptive",
             "/v1/odin/research/roles",
+            "/v1/odin/research/subgoals",
         }:
             print(
                 "Team strategies require a newer Gimle API. No study was submitted.",

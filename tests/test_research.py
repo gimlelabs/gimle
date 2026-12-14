@@ -73,6 +73,7 @@ def test_research_runner(tmp_path, mixed, memory):
         "strategies",
         "adaptive",
         "roles",
+        "subgoals",
     ],
 )
 @pytest.mark.parametrize("acknowledged", [False, True])
@@ -91,7 +92,9 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
 
     def submit(request):
         assert request.url.path == "/v1/odin/research" + (
-            "/roles"
+            "/subgoals"
+            if limited == "subgoals"
+            else "/roles"
             if limited == "roles"
             else "/adaptive"
             if limited == "adaptive"
@@ -108,8 +111,12 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
         payload = json.loads(request.content)
         assert payload["context"]["project"]["path"] == "Proof.lean"
         assert payload["context"]["source"] == "import Batteries\n"
-        if limited in {"strategies", "adaptive", "roles"}:
-            assert bool(payload.get("adaptive")) == (limited in {"adaptive", "roles"})
+        if limited in {"strategies", "adaptive", "roles", "subgoals"}:
+            assert bool(payload.get("adaptive")) == (
+                limited in {"adaptive", "roles", "subgoals"}
+            )
+            if limited == "subgoals":
+                assert payload["subgoals"] == {"A": "1 = 1", "B": "2 = 2"}
             if limited == "roles":
                 assert payload["roles"] == ["prover", "prover", "observer"]
             assert payload["strategies"] == ["Parity", "Induction", "Examples"]
@@ -171,7 +178,7 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
                 "--strategy",
                 "Examples",
             ]
-            if limited in {"strategies", "adaptive", "roles"}
+            if limited in {"strategies", "adaptive", "roles", "subgoals"}
             else []
         )
         + (["--max-parallel", "2", "--round-minutes", "15"] if limited else [])
@@ -189,17 +196,22 @@ def test_research_project_cli(tmp_path, monkeypatch, capsys, acknowledged, limit
         )
         + (
             ["--adaptive", "--objective", "True", "--proof-budget", "7"]
-            if limited in {"adaptive", "roles"}
+            if limited in {"adaptive", "roles", "subgoals"}
             else []
         )
         + (
             ["--role", "prover", "--role", "prover", "--role", "observer"]
-            if limited == "roles"
+            if limited in {"roles", "subgoals"}
+            else []
+        )
+        + (
+            ["--subgoal", "A=1 = 1", "--subgoal", "B=2 = 2"]
+            if limited == "subgoals"
             else []
         )
         + (["--proof-budget", "7"] if limited == "budget" else []),
     )
-    if limited in {"strategies", "adaptive", "roles"} and not acknowledged:
+    if limited in {"strategies", "adaptive", "roles", "subgoals"} and not acknowledged:
         assert cli.main() == 1
         assert "No study was submitted" in capsys.readouterr().err
         return
@@ -541,3 +553,20 @@ def test_notes_only_role(role):
         instruction = _agent_input({"research": task}, True).decode().splitlines()[0]
         assert "notes only" in instruction and "propose it verbatim" not in instruction
         assert "different lemma" not in instruction
+
+
+def test_assigned_prompts():
+    """Assigned targets replace agent selection and comparison nominations."""
+    from gimle_client.odin_runner import _agent_input
+
+    task = {"phase": "review", "objective": "True", "subgoal": "1 = 1"}
+    prompt = _agent_input({"research": task}, True).decode().splitlines()[0]
+    assert "subgoal" in prompt and "propose it verbatim" not in prompt
+    task = {
+        "phase": "compare",
+        "strategies": {"A": "A", "B": "B"},
+        "subgoals": {"A": "True", "B": "False"},
+        "evidence": [],
+    }
+    prompt = _agent_input({"research": task}, True).decode().splitlines()[0]
+    assert "automatic" in prompt and 'set "use_run"' not in prompt
