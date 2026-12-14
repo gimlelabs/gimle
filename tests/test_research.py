@@ -606,3 +606,7 @@ def test_prerequisite_guidance():
     assert "first 2" in prompt and "verified prerequisites" in prompt
     assert "Recompute all residues" not in prompt
     assert "verified prerequisites" not in _agent_input(job, False).decode()
+    claude = job | {"agents": ["Claude-Code"], "proof_order": "adaptive"}
+    prompt = _agent_input(claude, False).decode()
+    assert "first 2" in prompt and "verified prerequisites" in prompt
+    assert "Recompute all residues" not in prompt
