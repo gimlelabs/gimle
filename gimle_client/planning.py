@@ -173,9 +173,11 @@ def _decompose(snapshot: dict, metrics: dict) -> dict:
     reply = json.loads(response["proof"])
     if "children" in reply:
         parts = reply["children"]
+        refinement = snapshot.get("refinement", {})
         if (
             not snapshot.get("split_team")
-            or snapshot["usage"]["remaining"] < 4
+            or not isinstance(refinement, dict)
+            or snapshot["usage"]["remaining"] < max(4, refinement.get("attempts", 4))
             or set(reply) != {"children"}
             or not isinstance(parts, list)
             or len(parts) != 2
@@ -186,6 +188,7 @@ def _decompose(snapshot: dict, metrics: dict) -> dict:
         ]
         used = {item["proposition"] for item in snapshot["outcomes"].values()}
         used.add(snapshot["plan"]["objective"].strip())
+        used.update(refinement.get("existing", []))
         if len(set(children)) != 2 or used.intersection(children):
             raise ValueError("Expected distinct new goals")
         return {
