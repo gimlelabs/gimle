@@ -146,6 +146,12 @@ final objective. Glitnir must accept each dependency before Odin uses it.
 Teams record notes while the proof graph runs. The planner can also
 replace a false conjecture.
 
+With v0.1.36, each prover team can propose a fallback method during
+review. At the round boundary Odin first considers the comparison's
+recommendation. After rejection or a missing proof it can also use the
+team's fallback. A worker interruption alone does not trigger a fallback.
+Odin skips methods already tried by that team and keeps strategies distinct.
+
 With v0.1.35, if two team assignments stall and all others have passed,
 the planner can split both into two lemmas each. Allow two rounds and
 nine attempts for two provers, or ten attempts for three. Four provers

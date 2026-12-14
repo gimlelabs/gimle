@@ -860,6 +860,20 @@ def test_split(monkeypatch):
         assert planning.planning_report(data)["failed"]
 
 
+def test_review_alternative():
+    """Untrusted optional strategies must be short, safe and single-line."""
+    for method in ["Change variables", "a\nb", "x" * 401, "", 42, "<invoke>"]:
+        result = odin_runner._report(
+            "review",
+            json.dumps({"notes": "Parity", "alternative": method}),
+            memory=True,
+        )
+        if method == "Change variables":
+            assert result["alternative"] == method
+        else:
+            assert "alternative" not in result
+
+
 def test_parallel_split(monkeypatch):
     """Only accept complete, disjoint pairs for the selected branches."""
     monkeypatch.setattr(odin_runner, "codex_command", lambda **kw: ("test",))

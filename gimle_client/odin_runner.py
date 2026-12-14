@@ -167,6 +167,8 @@ def _agent_input(job: dict, codex: bool) -> bytes:
                         'objective next round, set "use_run" to the run UUID from evidence for each contributing '
                         "team (one per team, at least two teams). Omit optional fields otherwise."
                     )
+        if task.get("propose_strategy"):
+            prompt += ' Include an optional "alternative" with a genuinely different mathematical method to try if this proof stalls. Use one line up to 400 characters.'
         if task.get("memory_enabled"):
             prompt += (
                 ' Return raw JSON with "notes" (plain text) and "memory" (up to 4 entries '
@@ -463,6 +465,7 @@ def _report(
     if re.search(
         r"<(?:antml:)?(?:invoke|function_calls|tool_call)\b",
         report["notes"]
+        + report.get("alternative", "")
         + json.dumps(report.get("assessments", {}))
         + "\n"
         + "\n".join(entry["text"] for entry in report.get("memory", [])),
@@ -498,6 +501,16 @@ def _parse_report(
             if not _safe_text(result["notes"]):
                 return {"failure": "agent_error"}
             report = {"notes": result["notes"].strip()[:4000]}
+            method = result.get("alternative")
+            if (
+                phase == "review"
+                and isinstance(method, str)
+                and _safe_text(method)
+                and method.strip()
+                and len(method) <= 400
+                and len(method.splitlines()) == 1
+            ):
+                report["alternative"] = method.strip()
             lemma = result.get("lemma")
             if (
                 review
@@ -711,6 +724,8 @@ def run_once(
                 project_root=root if agent == "Codex" else None,
             )
             _project_root(job, projects)
+            if not job["research"].get("propose_strategy"):
+                report.pop("alternative", None)
         except (ValueError, OSError):
             report = {"failure": "project_mismatch"}
         if "failure" in report:
