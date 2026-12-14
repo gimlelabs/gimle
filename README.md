@@ -15,36 +15,61 @@ The [Glitnir VS Code extension](https://github.com/gimlelabs/glitnir) is optiona
 
 ## Start with the CLI
 
-On macOS or Linux, install uv and Python 3.12 or newer. From a checkout run:
+On macOS or Linux, install [uv](https://docs.astral.sh/uv/). For the CLI
+alone, run `uv tool install --python 3.12 .` from this checkout or replace
+`.` with a checksum-verified release wheel. For local verification, use a
+fresh directory containing the matching worker and Glitnir wheels from
+[Setup](https://app.gimlelabs.com/account/setup). From that directory run
 
 ```sh
-uv venv --python 3.12
-uv pip install .
-source .venv/bin/activate
+uv tool install --python 3.12 --with ./glitnir-*.whl ./gimle_worker-*.whl
 export GIMLE_API_URL=https://api.gimlelabs.com
 gimle doctor
 ```
 
-For a downloaded release, verify the checksum and replace `uv pip install .`
-with `uv pip install ./gimle_worker-*.whl` in a folder containing a single
-release wheel. Use a fresh environment if you already have the beta bundle.
+Set the API address in each new terminal. Doctor checks local prerequisites
+without contacting Gimle. You only need the tools for your chosen roles.
 
-Doctor inspects local prerequisites without contacting a service. Missing
-agent CLIs are fine on a verification-only machine. Set the API URL in each terminal. For
-local development, explicitly set it to your loopback server address.
+### Submit from the CLI
 
-For submissions, create an API key in [Setup](https://app.gimlelabs.com/account/setup).
-Supply it through your secret manager as `GIMLE_API_KEY` and run `gimle whoami`.
-Use a separate key per installation. Keep keys out of shell history and Git.
+Create an API key in Setup. Run `gimle login`, paste the key at the hidden
+prompt and check the account with `gimle whoami`. Login verifies the key and
+saves it per API address in macOS Keychain or Linux Secret Service.
+Use `gimle logout` to remove it locally and Setup to revoke it. On a headless
+server supply `GIMLE_API_KEY` through your secret manager instead. An
+environment key takes precedence. Never put keys in shell history or Git.
+
+### Run in the background
+
+Use the following commands with the matching keys from Setup. Each worker
+asks for its own key and keeps it in memory. An API login is optional.
+Install the Lean toolchain below for Glitnir and sign in to Codex for Odin.
+
+```sh
+gimle start glitnir
+gimle start odin
+gimle status
+```
+
+Confirm connections in Setup and run a test check on the Glitnir worker.
+Status shows local processes only. Each user can run one background process
+per role and API address. Add `--project name=/absolute/path` to both start
+commands for a prepared project. Add `--research` to Odin for research.
+Review data sharing with `gimle-odin --help` before opting into automatic
+planning or Claude Code. For unattended starts provide `GIMLE_WORKER_KEY`
+or `GIMLE_ODIN_KEY` via a secret manager.
+
+Run `gimle stop odin` and `gimle stop glitnir` to finish current assignments
+and exit. After a reboot, start them again. To upgrade or roll back, wait
+for stopped status, repeat the install command with `--reinstall` using the
+chosen wheel pair, run doctor and restart. Keep the previous pair for rollback.
+Use the foreground commands below to diagnose errors or run extra workers.
 
 ## Connect a verifier
 
-Download and unpack the matching bundle from Setup. With the same virtual
-environment active, install the **Glitnir** wheel from the bundle. Install
-elan, then run:
+With both wheels installed as above, install elan and run
 
 ```sh
-uv pip install ./glitnir-*.whl
 elan toolchain install leanprover/lean4:v4.36.0
 gimle-worker run --prompt-key
 ```
@@ -56,7 +81,7 @@ Keep it running and select **Run test check** on that worker in Setup.
 
 ## Connect Odin
 
-In another terminal activate the environment and set the API URL. Sign in
+In another terminal set the API URL. Sign in
 to the Codex CLI, create an Odin key in Setup, then run:
 
 ```sh
