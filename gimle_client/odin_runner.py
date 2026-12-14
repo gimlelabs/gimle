@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import warnings
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
@@ -651,7 +652,12 @@ def run_once(
     return True
 
 
-def main() -> int:
+def main(
+    *,
+    background_key: str | None = None,
+    ready: Callable[[], None] | None = None,
+    stopping: Callable[[], bool] | None = None,
+) -> int:
     """Run Odin with Codex, local executable adapters, or both."""
     parser = argparse.ArgumentParser(prog="gimle-odin")
     parser.add_argument(
@@ -743,7 +749,7 @@ def main() -> int:
         origin = api_origin()
     except ValueError as error:
         parser.error(str(error))
-    key = os.getenv("GIMLE_ODIN_KEY")
+    key = background_key or os.getenv("GIMLE_ODIN_KEY")
     if args.prompt_key:
         try:
             with warnings.catch_warnings():
@@ -763,7 +769,9 @@ def main() -> int:
                 "Waiting for Odin lemmas. In Setup, select Refresh connections to see your agents.",
                 file=sys.stderr,
             )
-            while True:
+            if ready:
+                ready()
+            while not stopping or not stopping():
                 try:
                     worked = run_once(
                         client,
@@ -793,6 +801,7 @@ def main() -> int:
                     return 0
                 if not worked:
                     time.sleep(3)
+            return 0
     except KeyboardInterrupt:
         return 130
     except (httpx.HTTPError, ValueError) as error:

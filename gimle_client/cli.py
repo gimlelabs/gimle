@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import httpx
 
+from . import services
 from .library import export_library
 from .protocol import TOOLCHAIN, manifest_digest, prepared_project
 
@@ -67,7 +68,14 @@ def doctor() -> int:
     print(f"API address: {origin}")
     if not os.getenv("GIMLE_API_URL"):
         print("For hosted Gimle, set GIMLE_API_URL=https://api.gimlelabs.com")
-    print("API key: " + ("configured" if os.getenv("GIMLE_API_KEY") else "unset"))
+    print(
+        "Environment API key: "
+        + (
+            "configured"
+            if os.getenv("GIMLE_API_KEY")
+            else "unset (OS store not checked)"
+        )
+    )
     for package in ("gimle-worker", "glitnir"):
         try:
             version = metadata.version(package)
@@ -90,6 +98,7 @@ def main() -> int:
     """Inspect identity, submit a proof, or retrieve its job as JSON."""
     parser = argparse.ArgumentParser(prog="gimle")
     commands = parser.add_subparsers(dest="command", required=True)
+    services.add_commands(commands)
     commands.add_parser("whoami")
     commands.add_parser(
         "doctor", help="List local prerequisites without contacting Gimle"
@@ -306,6 +315,15 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "doctor":
         return doctor()
+    if args.command in ("login", "logout", "start", "status", "stop"):
+        try:
+            return services.manage(args, api_origin())
+        except httpx.HTTPError:
+            print("API login failed. Check the API address and key.", file=sys.stderr)
+            return 1
+        except (ValueError, OSError) as error:
+            print(error, file=sys.stderr)
+            return 1
     project = None
     if args.command == "glitnir" and args.operation in {"file", "candidate"}:
         if bool(args.project) != bool(args.project_root):
@@ -335,12 +353,13 @@ def main() -> int:
             }
         except (OSError, ValueError) as error:
             parser.error(str(error))
-    key = os.getenv("GIMLE_API_KEY")
-    if not key:
-        print("Set GIMLE_API_KEY to a key from your Gimle account.", file=sys.stderr)
-        return 2
     try:
         origin = api_origin()
+        key = os.getenv("GIMLE_API_KEY") or services.credential(origin)
+        if not key:
+            raise ValueError(
+                "Run gimle login or set GIMLE_API_KEY to a key from your Gimle account."
+            )
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2

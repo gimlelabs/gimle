@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import warnings
+from collections.abc import Callable
 from contextlib import nullcontext
 from importlib import metadata
 from pathlib import Path
@@ -360,7 +361,12 @@ def run_once(client: httpx.Client, projects: dict[str, Path] | None = None) -> b
     return False
 
 
-def client_main() -> int:
+def client_main(
+    *,
+    background_key: str | None = None,
+    ready: Callable[[], None] | None = None,
+    stopping: Callable[[], bool] | None = None,
+) -> int:
     """Launch the standalone client without server administration commands."""
     parser = argparse.ArgumentParser(prog="gimle-worker")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -389,7 +395,7 @@ def client_main() -> int:
         origin = api_origin()
     except ValueError as error:
         parser.error(str(error))
-    key = os.getenv("GIMLE_WORKER_KEY")
+    key = background_key or os.getenv("GIMLE_WORKER_KEY")
     if args.prompt_key:
         try:
             with warnings.catch_warnings():
@@ -410,12 +416,15 @@ def client_main() -> int:
                 "Waiting for Glitnir checks. In Setup, select Refresh connections to see this worker.",
                 file=sys.stderr,
             )
-            while True:
+            if ready:
+                ready()
+            while not stopping or not stopping():
                 worked = run_once(client, projects)
                 if args.once:
                     return 0
                 if not worked:
                     time.sleep(2)
+            return 0
     except KeyboardInterrupt:
         return 130
     except (httpx.HTTPError, ValueError) as error:
