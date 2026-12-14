@@ -146,6 +146,14 @@ final objective. Glitnir must accept each dependency before Odin uses it.
 Teams record notes while the proof graph runs. The planner can also
 replace a false conjecture.
 
+With v0.1.35, if two team assignments stall and all others have passed,
+the planner can split both into two lemmas each. Allow two rounds and
+nine attempts for two provers, or ten attempts for three. Four provers
+would exceed the eight-goal limit. To work concurrently, start two
+compatible runners with separate keys and allow at least two parallel
+jobs. Each branch keeps its team's strategy. Its parent can start as soon
+as both of its lemmas pass. The final proof waits for all parents.
+
 With the v0.1.34 runner and a compatible API, if one of those two lemmas
 stalls and its sibling passes, Odin can split the stalled lemma again.
 For two provers, use at least `--rounds 3 --proof-budget 9`. The last

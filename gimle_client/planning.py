@@ -173,6 +173,36 @@ def _decompose(snapshot: dict, metrics: dict) -> dict:
     reply = json.loads(response["proof"])
     if "children" in reply:
         parts = reply["children"]
+        if teams := snapshot.get("split_teams"):
+            if (
+                len(teams) != 2
+                or set(reply) != {"children"}
+                or snapshot["usage"]["remaining"] < 7
+                or not isinstance(parts, dict)
+                or set(parts) != set(teams)
+                or any(
+                    not isinstance(pair, list) or len(pair) != 2
+                    for pair in parts.values()
+                )
+            ):
+                raise ValueError("Invalid parallel decomposition")
+            pairs = {
+                team: [
+                    Goal(theorem="part", proposition=g).proposition.strip()
+                    for g in pair
+                ]
+                for team, pair in parts.items()
+            }
+            goals = {g for pair in pairs.values() for g in pair}
+            used = {item["proposition"] for item in snapshot["outcomes"].values()}
+            used.add(snapshot["plan"]["objective"].strip())
+            if len(goals) != 4 or goals & used:
+                raise ValueError("Expected distinct new goals")
+            return {
+                "notes": "Split both stalled assignments into independent pairs.",
+                "children": pairs,
+                **metrics,
+            }
         refinement = snapshot.get("refinement", {})
         if (
             not snapshot.get("split_team")
