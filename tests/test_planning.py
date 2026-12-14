@@ -812,7 +812,7 @@ def test_pending_runner_blocks_local_call(status):
 
 def test_decompose(monkeypatch):
     """Planner cannot substitute a different proposition for a checked team."""
-    from gimle_client import planning
+    monkeypatch.setattr(odin_runner, "codex_command", lambda **kw: ("test",))
 
     data = {
         "problem": "pair",
