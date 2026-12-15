@@ -180,7 +180,7 @@ def _agent_input(job: dict, codex: bool) -> bytes:
             prompt += ' Include an optional "alternative" with a genuinely different mathematical method to try if this proof stalls. Use one line up to 400 characters.'
         if task.get("memory_enabled"):
             prompt += (
-                ' Return raw JSON with "notes" (plain text) and "memory" (up to 4 entries '
+                ' Return a single raw JSON object without introductory or closing prose, with "notes" (plain text) and "memory" (up to 4 entries '
                 'like {"kind":"question","text":"Does the bound hold at zero?"}, '
                 "each up to 600 characters). Use claim, hypothesis, evidence, dead_end, "
                 "reference or question. Only eligible prover reviews may include a lemma. "
@@ -501,7 +501,18 @@ def _parse_report(
                 and body.endswith("\n```")
             ):
                 payload = body.removesuffix("\n```")
-            result = json.loads(payload)
+            # Claude can precede a notebook report with a short plain-text line.
+            # Never extract commands or proposals from a prose-wrapped answer.
+            prefaced = (
+                memory
+                and body.lstrip().startswith("{")
+                and re.fullmatch(r"[A-Za-z][^{}\[\]`<>\x00]{0,299}", opening.strip())
+            )
+            result = json.loads(body if prefaced else payload)
+            if prefaced and (
+                not isinstance(result, dict) or result.keys() - {"notes", "memory"}
+            ):
+                result = None
         except (ValueError, RecursionError):
             result = None
         if (
