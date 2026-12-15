@@ -163,7 +163,7 @@ wheels = [
 
 [[package]]
 name = "gimle-worker"
-version = "0.1.49"
+version = "0.1.59"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
