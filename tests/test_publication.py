@@ -236,6 +236,16 @@ def test_cli_export(
     ]
     assert (out / "Extra.lean").is_file()
     assert "Can we add zero?" in (out / "GimleResult.lean").read_text()
+    opened = []
+    monkeypatch.setattr(cli, "open_notebook", opened.append)
+    args[-1] = "--open-vscode"
+    assert cli.main() == 1
+    assert opened == []
+    destination = tmp_path / "with spaces"
+    args[args.index("--output") + 1] = str(destination)
+    assert cli.main() == 0
+    assert opened == [destination]
+    assert "Can we add zero?" in (destination / "GimleResult.lean").read_text()
 
 
 @pytest.mark.parametrize(
@@ -369,3 +379,26 @@ def test_exact_notebook_statement(tmp_path: Path, goal: str) -> None:
     else:
         assert f"`{goal}`" in prose
     assert data["checks"]["check"]["candidate"]["block"] in source
+
+
+def test_open_notebook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Launch a single exported file and exclude Gimle credentials."""
+    from gimle_client.cli import open_notebook
+
+    output = tmp_path / "my notebook"
+    monkeypatch.setenv("GIMLE_API_KEY", "private")
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    with pytest.raises(ValueError, match="exported"):
+        open_notebook(output)
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/code")
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kw: calls.append((args, kw)))
+    open_notebook(output)
+    ((args, kwargs),) = calls
+    assert args[0] == [
+        "/usr/bin/code",
+        "--new-window",
+        str(output.resolve() / "GimleResult.lean"),
+    ]
+    assert "GIMLE_API_KEY" not in kwargs["env"]
+    assert kwargs["check"]

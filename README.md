@@ -723,3 +723,7 @@ project identity. Odin considers up to 256 completed runs, preferring
 exact objective matches, and retains up to 32 different checked propositions.
 A previously checked exact objective requires no new proof attempt.
 Observations never count as verification.
+
+### Review a verified objective in Glitnir
+
+Run `gimle odin export STUDY_ID --output ./review --open-vscode` with a new output directory. For a Lake study, also pass `--project-root PATH` for the matching checkout. This creates a notebook and opens just `GimleResult.lean` using the VS Code `code` command. Choose **Open in Glitnir** in VS Code. Review the project before building it. The original receipt covers the original candidate. Check the exported file again to verify your local copy.
