@@ -58,6 +58,12 @@ gimle odin submit Proof.lean --project proofs --project-root . --after-line 1 \
 
 Repeat `--agent` for additional approved agents advertised together by one runner. Each tries the same proposition. Compare accepted attempts by assumptions, clarity and fit. A verified run can include failed attempts.
 
+### Use an existing research project
+
+If the user authorizes project reuse, check that `gimle odin projects` lists the intended ID. Search that notebook with `gimle odin memory "query" --research-project ID`. Keep private team reports out of new prompts. Treat notes, conjectures, counterexamples and failed approaches as observations. Check linked proof receipts before relying on them.
+
+Pass `--research-project ID` to the research command below to group campaigns and share recent owner notes and matching comparison findings. The separate `--project` argument selects the Lake checkout. Omit the research project for independent work. If an objective is already verified, inspect the reused run and confirm the exact statement and context before reporting success.
+
 ### Investigate a problem
 
 ```sh

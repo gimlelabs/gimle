@@ -635,3 +635,85 @@ def test_prerequisite_guidance():
     prompt = _agent_input(claude, False).decode()
     assert "first 2" in prompt and "verified prerequisites" in prompt
     assert "Recompute all residues" not in prompt
+
+
+def test_project_commands(tmp_path, monkeypatch, capsys):
+    """Drive project creation, notebook search, and linking a Lake submission."""
+    import sys
+    from uuid import uuid4
+
+    import httpx
+
+    from gimle_client import cli
+    from gimle_client.odin_runner import _valid_entry
+
+    project = str(uuid4())
+    monkeypatch.setenv("GIMLE_API_KEY", "test")
+    monkeypatch.setenv("GIMLE_API_URL", "https://example.test")
+    calls = []
+
+    def dispatch(request):
+        calls.append(request)
+        return httpx.Response(200, json={"id": project})
+
+    original = httpx.Client
+    monkeypatch.setattr(
+        cli.httpx,
+        "Client",
+        lambda **kw: original(transport=httpx.MockTransport(dispatch), **kw),
+    )
+
+    def run(*args):
+        monkeypatch.setattr(sys, "argv", ["gimle", "odin", *args])
+        assert cli.main() == 0
+        assert json.loads(capsys.readouterr().out)["id"] == project
+        return calls[-1]
+
+    assert run("projects").method == "GET"
+    assert json.loads(run("projects", "--create", "Parity").content) == {
+        "name": "Parity"
+    }
+    assert run("note", project, "Odd", "--kind", "conjecture").url.path.endswith(
+        project + "/notes"
+    )
+    assert (
+        json.loads(run("memory", "Odd", "--research-project", project).content)[
+            "project"
+        ]
+        == project
+    )
+    (tmp_path / "lakefile.toml").write_text('name="test"')
+    (tmp_path / "lake-manifest.json").write_text("{}")
+    file = tmp_path / "Proof.lean"
+    file.write_text("import Init")
+    req = run(
+        "research",
+        str(file),
+        "--project-root",
+        str(tmp_path),
+        "--project",
+        "test",
+        "--after-line",
+        "1",
+        "--problem",
+        "Parity",
+        "--research-project",
+        project,
+    )
+    assert req.url.path == "/v1/odin/research/project"
+    assert json.loads(req.content)["research_project"] == project
+    assert _valid_entry({"kind": "counterexample", "text": "n = 0"})
+
+
+def test_project_note_protocol():
+    """Only request extended note kinds from a supporting service."""
+    from gimle_client.odin_runner import _agent_input
+
+    task = {
+        "phase": "explore",
+        "memory_enabled": True,
+        "prior_study": {"notes": "Example"},
+    }
+    assert b"conjecture or counterexample" not in _agent_input({"research": task}, True)
+    task["project_memory"] = True
+    assert b"conjecture or counterexample" in _agent_input({"research": task}, True)

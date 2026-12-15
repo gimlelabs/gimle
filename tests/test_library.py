@@ -317,3 +317,76 @@ def test_version_scoped_graph() -> None:
         "B.lean",
         "C.lean",
     ]
+
+
+def test_watch_changes(tmp_path: Path, monkeypatch) -> None:
+    """Refresh after edits and suppress stale results if inputs change mid-build."""
+    from gimle_client import library
+
+    source = tmp_path / "Result.lean"
+    source.write_text("first")
+    calls = []
+
+    def replay(*args, **kwargs):
+        assert kwargs["recheck_dependents"]
+        calls.append(source.read_text())
+        if len(calls) == 2:
+            source.write_text("third")
+        if len(calls) == 4:
+            raise ValueError("review changes")
+        return {"verification": "local files checked"}
+
+    monkeypatch.setattr(library, "export_library", replay)
+
+    def tick(seconds):
+        if len(calls) == 1:
+            source.write_text("second")
+        elif len(calls) == 3:
+            (tmp_path / "lake-manifest.json").write_text("{}")
+        elif len(calls) == 4:
+            (tmp_path / "lean-toolchain").write_text("new")
+
+    monkeypatch.setattr(library.time, "sleep", tick)
+    events = library.watch_library(None, "test", tmp_path, [uuid4()])
+    assert next(events)["verification"] == "local files checked"
+    assert next(events)["verification"] == "local files checked"
+    assert calls == ["first", "second", "third"]
+    assert next(events)["verification"] == "stale"
+    assert next(events)["verification"] == "local files checked"
+
+
+def test_watch_receipt_integrity(tmp_path: Path) -> None:
+    """Changing receipt bytes or directory membership invalidates the last result."""
+    from gimle_client.library import _watch_inputs
+
+    folder = tmp_path / "GimleV0123456789"
+    folder.mkdir()
+    receipt = folder / "receipts.json"
+    receipt.write_text("{}")
+    before = _watch_inputs(tmp_path)
+    receipt.write_text("invalid")
+    after = _watch_inputs(tmp_path)
+    assert before != after
+    (folder / "unexpected").mkdir()
+    assert after != _watch_inputs(tmp_path)
+
+
+def test_watch_retries_and_stops_on_revocation(tmp_path: Path, monkeypatch) -> None:
+    """A network failure should retry, but revoked keys should stop polling."""
+    from gimle_client import library
+
+    request = httpx.Request("GET", "https://example.test")
+    statuses = iter([503, 200, 401])
+
+    def replay(*args, **kwargs):
+        httpx.Response(next(statuses), request=request).raise_for_status()
+        return {"verification": "local files checked"}
+
+    monkeypatch.setattr(library, "export_library", replay)
+    monkeypatch.setattr(library.time, "sleep", lambda _seconds: None)
+    events = library.watch_library(None, "test", tmp_path, [uuid4()])
+    assert next(events)["verification"] == "stale"
+    assert next(events)["verification"] == "local files checked"
+    (tmp_path / "Proof.lean").write_text("-- changed")
+    with pytest.raises(httpx.HTTPStatusError):
+        next(events)

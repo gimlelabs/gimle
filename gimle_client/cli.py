@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import httpx
 
 from . import services
-from .library import export_library
+from .library import export_library, watch_library
 from .protocol import TOOLCHAIN, manifest_digest, prepared_project
 
 
@@ -183,6 +183,36 @@ def main() -> int:
         command.add_argument("--project-root", required=True, type=Path)
         command.add_argument("--after-line", required=True, type=int)
         command.add_argument("--request-id", type=UUID)
+    projects = odin.add_parser(
+        "projects", help="List research projects or create a notebook"
+    )
+    projects.add_argument("--create", metavar="NAME")
+    note = odin.add_parser(
+        "note", help="Add a project observation shared with future studies"
+    )
+    note.add_argument("project_id", type=UUID)
+    note.add_argument("text")
+    note.add_argument(
+        "--kind",
+        default="note",
+        choices=[
+            "note",
+            "conjecture",
+            "counterexample",
+            "dead_end",
+            "question",
+            "reference",
+        ],
+    )
+    memory = odin.add_parser("memory", help="Search research project notebooks")
+    memory.add_argument("query", nargs="?", default="")
+    memory.add_argument("--research-project", type=UUID)
+    memory.add_argument("--offset", type=int, default=0)
+    research.add_argument(
+        "--research-project",
+        type=UUID,
+        help="Share recent project notes, matching comparison and checked lemmas with this study",
+    )
     research.add_argument("--problem", required=True)
     research.add_argument(
         "--reuse-from",
@@ -342,6 +372,11 @@ def main() -> int:
     )
     replay = library.add_mutually_exclusive_group()
     replay.add_argument(
+        "--watch",
+        action="store_true",
+        help="Continuously rebuild and verify reviewed dependents on edits. Only use in trusted Lake checkouts.",
+    )
+    replay.add_argument(
         "--recheck-dependents",
         action="store_true",
         help="Discover and recheck all local Lean files importing this library directly or indirectly. Use trusted projects only.",
@@ -408,6 +443,30 @@ def main() -> int:
                 result = whoami(client, key)
             elif args.command == "odin":
                 headers = {"Authorization": "Bearer " + key}
+                if args.operation in {"projects", "note", "memory"}:
+                    url = "/v1/odin/projects"
+                    if args.operation == "memory":
+                        params = {"q": args.query, "offset": args.offset}
+                        if args.research_project:
+                            params["project"] = str(args.research_project)
+                        response = client.post(
+                            url + "/memory", headers=headers, json=params
+                        )
+                    elif args.operation == "note":
+                        response = client.post(
+                            f"{url}/{args.project_id}/notes",
+                            headers=headers,
+                            json={"kind": args.kind, "text": args.text},
+                        )
+                    elif args.create is not None:
+                        response = client.post(
+                            url, headers=headers, json={"name": args.create}
+                        )
+                    else:
+                        response = client.get(url, headers=headers)
+                    response.raise_for_status()
+                    print(json.dumps(response.json()))
+                    return 0
                 if args.operation == "plan":
                     from .planning import follow_rounds, plan
 
@@ -505,6 +564,15 @@ def main() -> int:
                     return 0
                 if args.operation == "library":
                     try:
+                        if args.watch:
+                            try:
+                                for event in watch_library(
+                                    client, key, args.project_root, args.checks
+                                ):
+                                    print(json.dumps(event), flush=True)
+                            except KeyboardInterrupt:
+                                return 0
+                            return 0
                         result = export_library(
                             client,
                             key,
@@ -644,6 +712,9 @@ def main() -> int:
                             )
                         route = "/v1/odin/research/subgoals"
                         limits["subgoals"] = goals
+                    if args.research_project:
+                        limits["research_project"] = str(args.research_project)
+                        route = "/v1/odin/research/project"
                     response = client.post(
                         route,
                         headers=headers,

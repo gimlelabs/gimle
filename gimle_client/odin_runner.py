@@ -187,6 +187,8 @@ def _agent_input(job: dict, codex: bool) -> bytes:
                 "Preserve disagreements. Only server verified entries attest to the exact "
                 "proposition shown. Comparison entries are shared with all teams next round."
             )
+        if task.get("project_memory"):
+            prompt += " Project memory can also use note, conjecture or counterexample. These are unverified observations."
         if task.get("agent") == "Claude Code":
             prompt += (
                 " You have no tools, shell, checkout or Lean runtime. Reason only from the supplied data. "
@@ -594,7 +596,17 @@ def _valid_entry(item: object) -> bool:
         isinstance(item, dict)
         and item.keys() == {"kind", "text"}
         and item["kind"]
-        in ("claim", "hypothesis", "evidence", "dead_end", "reference", "question")
+        in (
+            "claim",
+            "hypothesis",
+            "evidence",
+            "dead_end",
+            "reference",
+            "question",
+            "note",
+            "conjecture",
+            "counterexample",
+        )
         and isinstance(item["text"], str)
         and _safe_text(item["text"])
         and bool(item["text"].strip())
