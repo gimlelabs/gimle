@@ -1,8 +1,11 @@
 """Export checked candidates as immutable, independently importable Lean modules."""
 
+import hashlib
 import json
 import subprocess
+import time
 from collections import defaultdict
+from collections.abc import Iterator
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -355,3 +358,76 @@ def _recheck(
             raise ValueError(f"{filename} did not verify: {receipt.message}")
         receipts[filename] = receipt.model_dump(exclude_none=True)
     return receipts
+
+
+def _watch_inputs(root: Path) -> dict[str, str]:
+    """Fingerprint local sources and Lake inputs, ignoring build products."""
+    files = {}
+    for folder, dirs, names in root.walk(on_error=_raise_walk_error):
+        reviewed = folder.parent == root and folder.name.startswith("GimleV")
+        if reviewed:
+            for d in dirs:
+                files[(folder / d).relative_to(root).as_posix()] = "directory"
+            dirs.clear()
+        else:
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in names:
+            if (
+                not reviewed
+                and not name.endswith(".lean")
+                and name
+                not in {
+                    "lake-manifest.json",
+                    "lakefile.toml",
+                    "lean-toolchain",
+                }
+            ):
+                continue
+            path = folder / name
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f"Expected a regular file: {path}")
+            with path.open("rb") as stream:
+                files[path.relative_to(root).as_posix()] = hashlib.file_digest(
+                    stream, "sha256"
+                ).hexdigest()
+    return files
+
+
+def watch_library(
+    client: httpx.Client, key: str, root: Path, checks: list[UUID]
+) -> Iterator[dict]:
+    """Replay trusted consumers on edits, discarding results overtaken by a save."""
+    root = root.resolve(strict=True)
+    previous = None
+    while True:
+        try:
+            before = _watch_inputs(root)
+            if before != previous:
+                try:
+                    result = export_library(
+                        client, key, root, checks, recheck_dependents=True
+                    )
+                except ValueError as error:
+                    result = {"verification": "stale", "error": str(error)}
+                if _watch_inputs(root) == before:
+                    previous = before
+                    yield result
+                else:
+                    previous = None
+        except (
+            OSError,
+            ValueError,
+            httpx.RequestError,
+            httpx.HTTPStatusError,
+        ) as error:
+            if (
+                isinstance(error, httpx.HTTPStatusError)
+                and error.response.status_code < 500
+            ):
+                raise
+            previous = None
+            yield {
+                "verification": "stale",
+                "error": "Cannot read project or receipts. Retrying.",
+            }
+        time.sleep(2)

@@ -450,6 +450,27 @@ Changed source, manifest or toolchain may require fresh checks and a new
 import. The CLI refuses to overwrite an edited version. It does not update
 existing imports automatically.
 
+### Watch a trusted project for edits
+
+After exporting, reviewing and registering the library, run the following
+from the checkout. This runs Lake and Lean code repeatedly. Only use it
+where you trust everyone who can edit the files.
+
+```sh
+gimle odin library "$CHECK_A" "$CHECK_B" --project-root . --watch
+```
+
+The foreground watcher checks once and then polls every two seconds between
+checks. It fingerprints local Lean sources, Lake configuration, manifest,
+toolchain and versioned library files. It rediscovers direct and transitive
+consumers after a change. Each completed check prints one JSON record.
+A stale result means the previous evidence no longer applies. Restore the
+files or export and review a new version. Stop with Ctrl+C.
+
+Hidden directories such as `.lake` and dependencies outside the checkout
+are outside the watch scope. Restart after changing those dependencies.
+The watcher leaves hosted receipts and source files untouched.
+
 ### Recheck dependent proofs
 
 After reviewing the export, register the library and your dependent modules
@@ -670,3 +691,35 @@ On servers supporting composition, Prover receives the prerequisite statements a
 hypotheses in dependency order. Gimle applies its answer to the checked terms.
 Glitnir checks the resulting proof against the original goal. Older servers
 only gate scheduling. The graph does not modify the source checkout.
+
+
+## Persistent Odin research projects
+
+Create a project once and use its returned ID for related studies. In the
+web app, open Odin Research and choose **Manage projects and search memory**.
+
+```sh
+gimle odin projects --create "Binary words"
+gimle odin projects
+gimle odin note "$PROJECT_ID" "Try induction on the word length" --kind conjecture
+gimle odin memory "induction"
+gimle odin memory "induction" --research-project "$PROJECT_ID"
+gimle odin research Proof.lean --project proofs --project-root . --after-line 1 \
+  --research-project "$PROJECT_ID" --problem "Bound the value of a binary word"
+```
+
+Use the research project ID to group studies and campaigns. The separate
+`--project` argument still identifies your prepared Lake checkout.
+Omit `--research-project` for a standalone study. Search returns up to 50
+entries per page. Use `--offset 50` for the next page. You can record a
+`note`, `conjecture`, `counterexample`, `dead_end`, `reference` or `question`.
+
+Choosing a project shares the four most recent owner notes with the agents
+at the start of each study, including subsequent campaign studies. Never
+include secrets. The owner can search team reports, but automatic sharing
+uses the latest matching successful comparison and checked lemmas.
+A matching Lean context includes the saved source, insertion line and Lake
+project identity. Odin considers up to 256 completed runs, preferring
+exact objective matches, and retains up to 32 different checked propositions.
+A previously checked exact objective requires no new proof attempt.
+Observations never count as verification.
