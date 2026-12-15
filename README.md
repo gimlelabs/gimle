@@ -727,3 +727,21 @@ Observations never count as verification.
 ### Review a verified objective in Glitnir
 
 Run `gimle odin export STUDY_ID --output ./review --open-vscode` with a new output directory. For a Lake study, also pass `--project-root PATH` for the matching checkout. This creates a notebook and opens just `GimleResult.lean` using the VS Code `code` command. Choose **Open in Glitnir** in VS Code. Review the project before building it. The original receipt covers the original candidate. Check the exported file again to verify your local copy.
+
+### Measure Glitnir verification locally
+
+With the Glitnir checker and pinned Lean toolchain installed, run
+`gimle-worker benchmark --runs 3`. This checks the same built-in theorem
+two to five times without submitting a job or reading a worker key. The
+JSON lists each elapsed time in milliseconds, including checker startup,
+and the source and environment hashes. The command fails if a check fails
+or the environment changes. Existing compiled imports may be warm on
+the first run. These observations are local timings, independent of credits.
+
+While watching a trusted library, Gimle remembers resolved import edges
+in memory. The `import_cache_hits` count reports how many unchanged files
+avoided a Lean dependency query. On each watched edit Gimle checks the
+source path and module inventory, invalidating edges on additions, removals
+or Lake configuration changes. Untracked symlinks disable reuse. The watcher
+still asks Glitnir to check the library and its dependents. Restart the
+watch after editing external packages outside the watched tree.

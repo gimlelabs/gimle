@@ -361,6 +361,40 @@ def run_once(client: httpx.Client, projects: dict[str, Path] | None = None) -> b
     return False
 
 
+def _benchmark(runs: int) -> int:
+    """Measure complete local headless checks with a fixed, public theorem."""
+    source = "theorem addingZero (n : Nat) : n + 0 = n := by rfl\n"
+    check = {"mode": "file"}
+    binding = digest(json.dumps(check, separators=(",", ":")))
+    elapsed = []
+    environment = None
+    for _ in range(runs):
+        start = time.perf_counter_ns()
+        receipt = evaluate_headless(source, check, binding)
+        elapsed.append(round((time.perf_counter_ns() - start) / 1_000_000, 2))
+        if receipt.verdict != "checked" or not receipt.environment_sha256:
+            print(
+                "Benchmark failed. Check your Glitnir and Lean installation.",
+                file=sys.stderr,
+            )
+            return 1
+        if environment and receipt.environment_sha256 != environment:
+            print("Verification environment changed between runs.", file=sys.stderr)
+            return 1
+        environment = receipt.environment_sha256
+    print(
+        json.dumps(
+            {
+                "toolchain": TOOLCHAIN,
+                "environment_sha256": environment,
+                "source_sha256": digest(source),
+                "elapsed_ms": elapsed,
+            }
+        )
+    )
+    return 0
+
+
 def client_main(
     *,
     background_key: str | None = None,
@@ -370,6 +404,10 @@ def client_main(
     """Launch the standalone client without server administration commands."""
     parser = argparse.ArgumentParser(prog="gimle-worker")
     commands = parser.add_subparsers(dest="command", required=True)
+    benchmark = commands.add_parser(
+        "benchmark", help="Time repeated local checks without connecting to Gimle"
+    )
+    benchmark.add_argument("--runs", type=int, choices=range(2, 6), default=3)
     run = commands.add_parser("run")
     run.add_argument("--once", action="store_true")
     run.add_argument(
@@ -383,6 +421,8 @@ def client_main(
         "--prompt-key", action="store_true", help="Read a worker key without echoing it"
     )
     args = parser.parse_args()
+    if args.command == "benchmark":
+        return _benchmark(args.runs)
     try:
         projects = project_roots(args.project)
     except (OSError, ValueError) as error:

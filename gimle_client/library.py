@@ -2,10 +2,12 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import time
 from collections import defaultdict
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -101,6 +103,53 @@ def _module(record: Record, root: Path) -> str:
     return "\n".join(prefix + [candidate.block, ""])
 
 
+def _module_inventory(root: Path, search_path: str) -> frozenset[Path] | None:
+    """Track resolution order changes, including shadowing by external packages."""
+    modules = set()
+    for entry in search_path.split(os.pathsep):
+        directory = (root / entry).resolve()
+        if not directory.is_dir():
+            return None
+        for folder, dirs, files in directory.walk(on_error=_raise_walk_error):
+            # Path.walk reports directory symlinks under files. Fall back to
+            # Lean rather than rely on an incomplete or cyclic inventory.
+            for name in files:
+                path = folder / name
+                if path.is_symlink():
+                    return None
+                if name.endswith(".lean"):
+                    modules.add(path)
+    return frozenset(modules)
+
+
+@dataclass
+class ImportCache:
+    """One watch session's Lean dependency edges. Never stores receipts."""
+
+    context: tuple = ()
+    edges: dict[str, tuple[str, set[str]]] = field(default_factory=dict)
+    hits: int = 0
+
+    def prepare(self, root: Path, search_path: str, inputs: dict[str, str]) -> None:
+        """Invalidate on resolution changes, file additions, removal or Lake edits."""
+        modules = _module_inventory(root, search_path)
+        context = (
+            modules,
+            root,
+            search_path,
+            frozenset(inputs),
+            frozenset(
+                (path, sha)
+                for path, sha in inputs.items()
+                if not path.endswith(".lean") or Path(path).name == "lakefile.lean"
+            ),
+        )
+        if modules is None or context != self.context:
+            self.edges.clear()
+            self.context = context
+        self.hits = 0
+
+
 def export_library(
     client: httpx.Client,
     key: str,
@@ -109,6 +158,7 @@ def export_library(
     *,
     recheck: str | None = None,
     recheck_dependents: bool = False,
+    import_cache: ImportCache | None = None,
 ) -> dict:
     """Write a content-addressed import tree. Only run reviewed files on explicit request."""
     if recheck is not None and recheck_dependents:
@@ -193,7 +243,13 @@ def export_library(
     }
 
     if recheck_dependents:
-        graph = _source_imports(root)
+        graph = (
+            _source_imports(root, import_cache)
+            if import_cache is not None
+            else _source_imports(root)
+        )
+        if import_cache is not None:
+            result["import_cache_hits"] = import_cache.hits
         consumers = _dependents(graph, name, entries)
         build = ["./" + path + ":deps" for path in consumers]
         result["dependents"] = consumers
@@ -207,7 +263,9 @@ def export_library(
     return result
 
 
-def _source_imports(root: Path) -> dict[str, set[str]]:
+def _source_imports(
+    root: Path, cache: ImportCache | None = None
+) -> dict[str, set[str]]:
     """Ask the pinned Lean frontend to resolve imports using Lake's source path."""
     env = _checker_env()
     current = "Lake source path"
@@ -222,6 +280,9 @@ def _source_imports(root: Path) -> dict[str, set[str]]:
             check=True,
             timeout=60,
         ).stdout.strip()
+        if cache is not None:
+            inputs = _watch_inputs(root)
+            cache.prepare(root, env["LEAN_SRC_PATH"], inputs)
         for folder, dirs, files in root.walk(on_error=_raise_walk_error):
             if folder != root and {"lakefile.toml", "lakefile.lean"}.intersection(
                 files
@@ -241,6 +302,13 @@ def _source_imports(root: Path) -> dict[str, set[str]]:
                 validate_project_path(current)
                 if path.is_symlink() or not path.is_file():
                     raise ValueError(f"Expected a regular Lean file: {current}")
+                if cache is not None:
+                    key = inputs.get(current)
+                    cached = cache.edges.get(current)
+                    if cached and cached[0] == key:
+                        graph[current] = cached[1].copy()
+                        cache.hits += 1
+                        continue
                 output = subprocess.run(
                     ["lean", "--src-deps", str(path)],
                     cwd=root,
@@ -258,6 +326,8 @@ def _source_imports(root: Path) -> dict[str, set[str]]:
                     for dep in dependencies
                     if dep.is_relative_to(root)
                 }
+                if cache is not None and key is not None:
+                    cache.edges[current] = (key, graph[current].copy())
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         raise ValueError(
             f"Could not resolve imports for {current}. Check Lake and the project imports."
@@ -399,13 +469,19 @@ def watch_library(
     """Replay trusted consumers on edits, discarding results overtaken by a save."""
     root = root.resolve(strict=True)
     previous = None
+    cache = ImportCache()
     while True:
         try:
             before = _watch_inputs(root)
             if before != previous:
                 try:
                     result = export_library(
-                        client, key, root, checks, recheck_dependents=True
+                        client,
+                        key,
+                        root,
+                        checks,
+                        recheck_dependents=True,
+                        import_cache=cache,
                     )
                 except ValueError as error:
                     result = {"verification": "stale", "error": str(error)}
@@ -413,6 +489,7 @@ def watch_library(
                     previous = before
                     yield result
                 else:
+                    cache = ImportCache()
                     previous = None
         except (
             OSError,
@@ -425,6 +502,7 @@ def watch_library(
                 and error.response.status_code < 500
             ):
                 raise
+            cache = ImportCache()
             previous = None
             yield {
                 "verification": "stale",
