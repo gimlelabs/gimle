@@ -177,6 +177,15 @@ recommendation. After rejection or a missing proof it can also use the
 team's fallback. A worker interruption alone does not trigger a fallback.
 Odin skips methods already tried by that team and keeps strategies distinct.
 
+With v0.1.39 and a compatible API, the research director can focus on
+one of two stalled assignments. For two provers, use automatic decomposition
+with `--rounds 2 --proof-budget 7`. After two failed attempts, Codex chooses
+which goal to split. Odin schedules two smaller lemmas and their parent,
+one direct retry on the other branch and a final proof. If a conjecture
+looks false, Codex can replace it instead. Five or six remaining attempts
+allow one split. The eight-node graph limit also restricts four-prover
+plans to one split. Other assignments must already be verified.
+
 With v0.1.35, if two team assignments stall and all others have passed,
 the planner can split both into two lemmas each. Allow two rounds and
 nine attempts for two provers, or ten attempts for three. Four provers

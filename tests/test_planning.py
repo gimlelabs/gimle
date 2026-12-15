@@ -710,6 +710,7 @@ def test_runner_plans(monkeypatch, mode):
     def respond(request):
         data = json.loads(request.content)
         if request.url.path.endswith("/claim"):
+            assert bool(data.get("research_director")) == (mode != "disabled")
             assert bool(data.get("parallel_split")) == (mode != "disabled")
             assert bool(data.get("recursive_split")) == (mode != "disabled")
             assert bool(data.get("auto_plan")) == (mode != "disabled")
@@ -901,6 +902,41 @@ def test_parallel_split(monkeypatch):
         assert planning.planning_report(data)["failed"]
     reply["children"] = parts
     data["usage"]["remaining"] = 6
+    assert planning.planning_report(data)["failed"]
+
+
+def test_director(monkeypatch):
+    """The director may focus either stalled branch within the remaining budget."""
+    data = {
+        "problem": "pair",
+        "plan": {"objective": "True ∧ 1 = 1"},
+        "provers": {"A": "a", "B": "b"},
+        "outcomes": {"A": {"proposition": "True"}, "B": {"proposition": "1 = 1"}},
+        "locked": {},
+        "focus_teams": ["A", "B"],
+        "usage": {"remaining": 5},
+    }
+    monkeypatch.setattr(odin_runner, "codex_command", lambda **kw: ("test",))
+    reply = {}
+    monkeypatch.setattr(
+        odin_runner, "suggest", lambda *a, **kw: {"proof": json.dumps(reply)}
+    )
+    pair = ["2 = 2", "3 = 3"]
+    for team in "AB":
+        reply["children"] = {team: pair}
+        assert planning.planning_report(data)["children"] == reply["children"]
+    assert "retry" in odin_runner._agent_input({"planning": data}, True).decode()
+    for bad in [
+        {"C": pair},
+        {"A": pair, "B": pair},
+        {"B": ["True", "5 = 5"]},
+        {"A": ["2 = 2"]},
+        pair,
+    ]:
+        reply["children"] = bad
+        assert planning.planning_report(data)["failed"]
+    reply["children"] = {"A": pair}
+    data["usage"]["remaining"] = 4
     assert planning.planning_report(data)["failed"]
 
 

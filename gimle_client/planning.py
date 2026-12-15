@@ -173,13 +173,16 @@ def _decompose(snapshot: dict, metrics: dict) -> dict:
     reply = json.loads(response["proof"])
     if "children" in reply:
         parts = reply["children"]
-        if teams := snapshot.get("split_teams"):
+        focused = "focus_teams" in snapshot
+        if teams := snapshot.get("focus_teams") or snapshot.get("split_teams"):
+            count = 1 if focused else 2
             if (
                 len(teams) != 2
                 or set(reply) != {"children"}
-                or snapshot["usage"]["remaining"] < 7
+                or snapshot["usage"]["remaining"] < 3 + count * 2
                 or not isinstance(parts, dict)
-                or set(parts) != set(teams)
+                or len(parts) != count
+                or not set(parts).issubset(teams)
                 or any(
                     not isinstance(pair, list) or len(pair) != 2
                     for pair in parts.values()
@@ -196,10 +199,12 @@ def _decompose(snapshot: dict, metrics: dict) -> dict:
             goals = {g for pair in pairs.values() for g in pair}
             used = {item["proposition"] for item in snapshot["outcomes"].values()}
             used.add(snapshot["plan"]["objective"].strip())
-            if len(goals) != 4 or goals & used:
+            if len(goals) != count * 2 or goals & used:
                 raise ValueError("Expected distinct new goals")
             return {
-                "notes": "Split both stalled assignments into independent pairs.",
+                "notes": f"Split team {next(iter(parts))}’s assignment and retry the other directly."
+                if focused
+                else "Split both stalled assignments into independent pairs.",
                 "children": pairs,
                 **metrics,
             }
