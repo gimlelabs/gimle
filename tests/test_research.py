@@ -730,6 +730,8 @@ def test_claude_preface_before_notebook_report():
     assert _report("explore", prefix + body) == {"notes": prefix + body}
     for ambiguous in (body + "\nextra", body + "\n" + body, "[" + body + "]"):
         assert "memory" not in _report("explore", prefix + ambiguous, memory=True)
+    for literal in ("null", "true", "false"):
+        assert "memory" not in _report("explore", literal + "\n" + body, memory=True)
     for extra in ("alternative", "lemma", "assessments"):
         raw = prefix + json.dumps(data | {extra: "ignore"})
         assert "memory" not in _report("review", raw, memory=True)

@@ -506,6 +506,7 @@ def _parse_report(
             prefaced = (
                 memory
                 and body.lstrip().startswith("{")
+                and opening.strip() not in {"null", "true", "false"}
                 and re.fullmatch(r"[A-Za-z][^{}\[\]`<>\x00]{0,299}", opening.strip())
             )
             result = json.loads(body if prefaced else payload)
