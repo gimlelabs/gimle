@@ -710,6 +710,7 @@ def test_runner_plans(monkeypatch, mode):
     def respond(request):
         data = json.loads(request.content)
         if request.url.path.endswith("/claim"):
+            assert bool(data.get("parallel_split")) == (mode != "disabled")
             assert bool(data.get("recursive_split")) == (mode != "disabled")
             assert bool(data.get("auto_plan")) == (mode != "disabled")
             return httpx.Response(
@@ -857,6 +858,50 @@ def test_split(monkeypatch):
     for bad in [["True", "4 = 4"], ["1 = 1", "2 = 2"], ["2 = 2"]]:
         reply["children"] = bad
         assert planning.planning_report(data)["failed"]
+
+
+def test_review_alternative():
+    """Untrusted optional strategies must be short, safe and single-line."""
+    for method in ["Change variables", "a\nb", "x" * 401, "", 42, "<invoke>"]:
+        result = odin_runner._report(
+            "review",
+            json.dumps({"notes": "Parity", "alternative": method}),
+            memory=True,
+        )
+        if method == "Change variables":
+            assert result["alternative"] == method
+        else:
+            assert "alternative" not in result
+
+
+def test_parallel_split(monkeypatch):
+    """Only accept complete, disjoint pairs for the selected branches."""
+    monkeypatch.setattr(odin_runner, "codex_command", lambda **kw: ("test",))
+    data = {
+        "plan": {"objective": "True ∧ 1 = 1"},
+        "provers": {"A": "a", "B": "b"},
+        "outcomes": {"A": {"proposition": "True"}, "B": {"proposition": "1 = 1"}},
+        "locked": {},
+        "split_teams": ["A", "B"],
+        "usage": {"remaining": 7},
+    }
+    parts = {"A": ["2 = 2", "3 = 3"], "B": ["4 = 4", "5 = 5"]}
+    reply = {"children": parts}
+    monkeypatch.setattr(
+        odin_runner, "suggest", lambda *a, **kw: {"proof": json.dumps(reply)}
+    )
+    assert planning.planning_report(data)["children"] == parts
+    for bad in [
+        {"A": parts["A"]},
+        parts | {"B": parts["A"]},
+        parts | {"B": ["True", "7 = 7"]},
+        parts | {"B": "xx"},
+    ]:
+        reply["children"] = bad
+        assert planning.planning_report(data)["failed"]
+    reply["children"] = parts
+    data["usage"]["remaining"] = 6
+    assert planning.planning_report(data)["failed"]
 
 
 def test_nested_split(monkeypatch):

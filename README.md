@@ -146,6 +146,45 @@ final objective. Glitnir must accept each dependency before Odin uses it.
 Teams record notes while the proof graph runs. The planner can also
 replace a false conjecture.
 
+### Run a research campaign
+
+With v0.1.38, add `--studies 3 --rounds 2 --proof-budget 18` to an
+`odin research` command with `--decompose` and an exact Lean objective.
+This allows up to three studies, each with two rounds. All six rounds
+share 18 proof attempts. Notebook and planning turns are additional.
+Use at most five studies and 20 rounds in total.
+
+Odin starts the next study only after a successful final comparison with
+the objective still open and enough attempts for each prover plus synthesis.
+It keeps the same problem, Lean context, limits and objective, starts new
+notebooks and asks for a fresh plan. The previous comparison and checked
+lemmas carry over. Pause before a round ends to add a note before continuing.
+The study page links to the next study under the campaign progress.
+The API returns `campaign.next` at a study boundary and `next` within a study.
+
+### Reuse and recovery
+
+With v0.1.37, add `--reuse-from ROUND_UUID` to `--decompose` to start
+a separate study using one of your completed comparisons. Use the same
+saved Lean context. Teams receive the shared comparison notes, typed
+observations (including dead ends) and checked statements. Private notebooks
+stay in the original study. Exact reusable proofs do not cost a new attempt.
+The new study has its own budget.
+
+With v0.1.36, each prover team can propose a fallback method during
+review. At the round boundary Odin first considers the comparison's
+recommendation. After rejection or a missing proof it can also use the
+team's fallback. A worker interruption alone does not trigger a fallback.
+Odin skips methods already tried by that team and keeps strategies distinct.
+
+With v0.1.35, if two team assignments stall and all others have passed,
+the planner can split both into two lemmas each. Allow two rounds and
+nine attempts for two provers, or ten attempts for three. Four provers
+would exceed the eight-goal limit. To work concurrently, start two
+compatible runners with separate keys and allow at least two parallel
+jobs. Each branch keeps its team's strategy. Its parent can start as soon
+as both of its lemmas pass. The final proof waits for all parents.
+
 With the v0.1.34 runner and a compatible API, if one of those two lemmas
 stalls and its sibling passes, Odin can split the stalled lemma again.
 For two provers, use at least `--rounds 3 --proof-budget 9`. The last
