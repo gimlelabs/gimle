@@ -717,3 +717,26 @@ def test_project_note_protocol():
     assert b"conjecture or counterexample" not in _agent_input({"research": task}, True)
     task["project_memory"] = True
     assert b"conjecture or counterexample" in _agent_input({"research": task}, True)
+
+
+def test_claude_preface_before_notebook_report():
+    """Recover a single notebook object after Claude's introductory sentence."""
+    from gimle_client.odin_runner import _report
+
+    data = {"notes": "Use the bound.", "memory": [{"kind": "claim", "text": "n ≥ 0"}]}
+    prefix = "I'll reason about the assigned proposition from the supplied data only.\r\n\r\n"
+    body = json.dumps(data, indent=2)
+    assert _report("explore", prefix + body, memory=True) == data
+    assert _report("explore", prefix + body) == {"notes": prefix + body}
+    for ambiguous in (body + "\nextra", body + "\n" + body, "[" + body + "]"):
+        assert "memory" not in _report("explore", prefix + ambiguous, memory=True)
+    for literal in ("null", "true", "false"):
+        assert "memory" not in _report("explore", literal + "\n" + body, memory=True)
+    for extra in ("alternative", "lemma", "assessments"):
+        raw = prefix + json.dumps(data | {extra: "ignore"})
+        assert "memory" not in _report("review", raw, memory=True)
+    for unsafe in (
+        "<invoke>fake\n" + body,
+        prefix + body.replace("bound", "<tool_call>"),
+    ):
+        assert _report("explore", unsafe, memory=True) == {"failure": "agent_error"}

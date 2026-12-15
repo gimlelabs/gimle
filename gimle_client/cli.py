@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
 from importlib import metadata
 from pathlib import Path
@@ -92,6 +93,26 @@ def doctor() -> int:
         print(f"{label}: " + ("found" if shutil.which(program) else "not on PATH"))
     print("Local inventory only. Run gimle whoami to test API access.")
     return 0
+
+
+def open_notebook(output: Path) -> None:
+    """Open only the exported Lean file, without passing Gimle credentials."""
+    code = shutil.which("code")
+    if code:
+        try:
+            subprocess.run(
+                [code, "--new-window", str(output.resolve() / "GimleResult.lean")],
+                check=True,
+                env={k: v for k, v in os.environ.items() if not k.startswith("GIMLE_")},
+            )
+            return
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise ValueError(
+                f"Notebook exported to {output}, but VS Code could not open it."
+            ) from error
+    raise ValueError(
+        f"Notebook exported to {output}. Install the VS Code 'code' command to open it automatically."
+    )
 
 
 def main() -> int:
@@ -331,6 +352,11 @@ def main() -> int:
         help="Format GimleResult.lean as a Glitnir notebook",
     )
     export.add_argument(
+        "--open-vscode",
+        action="store_true",
+        help="Export a notebook and open GimleResult.lean in VS Code",
+    )
+    export.add_argument(
         "--include-discussion",
         dest="discussion",
         action="store_true",
@@ -554,9 +580,11 @@ def main() -> int:
                             args.output,
                             vendor=args.vendor,
                             include=args.include,
-                            notebook=args.notebook,
+                            notebook=args.notebook or args.open_vscode,
                             discussion=args.discussion,
                         )
+                        if args.open_vscode:
+                            open_notebook(args.output)
                     except ValueError as error:
                         print(error, file=sys.stderr)
                         return 1
