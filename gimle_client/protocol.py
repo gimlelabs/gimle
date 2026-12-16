@@ -76,18 +76,30 @@ def project_offers(projects: dict[str, Path] | None) -> dict[str, str]:
     return offered
 
 
+class LeanDiagnostic(BaseModel):
+    """First Lean error, using Lean's line and column numbering."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    line: int = Field(ge=1)
+    column: int = Field(ge=0)
+    message: str = Field(min_length=1, max_length=1024)
+
+
 class Receipt(BaseModel):
     """Observation by the account's trusted worker."""
 
     model_config = ConfigDict(extra="forbid")
     verdict: Literal["checked", "rejected", "unavailable"]
     message: str = Field(max_length=2048)
+    first_lean_error: LeanDiagnostic | None = None
     source_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     environment_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     theorem: str | None = Field(default=None, max_length=128)
     axioms: list[str] | None = Field(default=None, max_length=64)
     toolchain: Literal["leanprover/lean4:v4.36.0"] | None = None
-    checker: Literal["glitnir-1.0.0", "glitnir.headless/v1"] | None = None
+    checker: Literal["glitnir-1.0.0", "glitnir-1.4.1", "glitnir.headless/v1"] | None = (
+        None
+    )
     check_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     proposition_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     claims: dict[str, Literal["checked", "admitted", "assumptions"]] | None = None

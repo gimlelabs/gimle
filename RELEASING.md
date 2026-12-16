@@ -24,3 +24,10 @@ distribution name for upgrades. Glitnir's checker is installed separately.
    previous environment. Never replace files on an existing release.
 
 This workflow does not publish to PyPI or deploy the hosted service.
+
+## File diagnostics in 0.1.65
+
+Use Glitnir 1.4.1 for the paired worker bundle. Deploy receipt support on the
+target API before connecting the new worker. Older APIs reject the optional
+`first_lean_error` field. When rolling back, switch workers first and drain
+their leases before restoring the older API.

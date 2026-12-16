@@ -22,6 +22,7 @@ from .protocol import (
     HEADLESS,
     TARGET,
     TOOLCHAIN,
+    LeanDiagnostic,
     Receipt,
     digest,
     manifest_digest,
@@ -115,8 +116,9 @@ def evaluate(source: str) -> Receipt:
             "The candidate must preserve the published addingZero declaration prefix.",
         )
     try:
-        if metadata.version("glitnir") != "1.0.0":
-            return outcome("unavailable", "The original pilot pins Glitnir 1.0.0.")
+        version = metadata.version("glitnir")
+        if version not in {"1.0.0", "1.4.1"}:
+            return outcome("unavailable", "The pilot requires Glitnir 1.0.0 or 1.4.1.")
         report = _headless(source)["result"]
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         return outcome("unavailable", str(error))
@@ -126,6 +128,13 @@ def evaluate(source: str) -> Receipt:
         )
     if report.get("source_sha256") != binding["source_sha256"]:
         return outcome("unavailable", "The checker did not bind the saved source.")
+    if report.get("status") == "rejected":
+        return outcome(
+            "rejected",
+            report["message"],
+            checker=f"glitnir-{version}",
+            first_lean_error=report.get("first_lean_error"),
+        )
     claims = report.get("theorems") or []
     if not isinstance(claims, list) or not all(isinstance(c, dict) for c in claims):
         return outcome("unavailable", "Invalid theorem list from checker.")
@@ -144,7 +153,7 @@ def evaluate(source: str) -> Receipt:
     fields = {
         "theorem": claim.get("name"),
         "axioms": axioms,
-        "checker": "glitnir-1.0.0",
+        "checker": f"glitnir-{version}",
         "toolchain": TOOLCHAIN,
         "environment_sha256": environment,
     }
@@ -266,21 +275,37 @@ def evaluate_headless(
                 else "rejected"
             )
             if status == "rejected":
-                diagnostic = result.get("first_lean_error")
-                if diagnostic:
-                    message = f"Line {diagnostic['line']}: {diagnostic['message']}"
-                else:
-                    withheld = result.get("withheld") or {}
-                    message = withheld.get("message") or (
-                        "The file did not produce a complete snapshot of checked theorems."
-                    )
+                withheld = result.get("withheld") or {}
+                message = withheld.get("message") or (
+                    "The file did not produce a complete snapshot of checked theorems."
+                )
+        elif status == "rejected":
+            if result["source_sha256"] != binding["source_sha256"] or not result.get(
+                "first_lean_error"
+            ):
+                raise ValueError(
+                    "Glitnir did not bind a Lean error to the saved source."
+                )
         elif status != "unavailable":
             raise ValueError("Invalid file status.")
+        if (
+            candidate is None
+            and status == "rejected"
+            and result.get("first_lean_error")
+        ):
+            diagnostic = LeanDiagnostic.model_validate(result["first_lean_error"])
+            if root is not None:
+                diagnostic.message = diagnostic.message.replace(str(root) + "/", "")
+            fields["first_lean_error"] = diagnostic
+            message = f"Line {diagnostic.line}, column {diagnostic.column}: {diagnostic.message}"
         if status == "checked" and not fields.get("environment_sha256"):
             raise ValueError("Checked result has no environment digest.")
         if root is not None:
             message = message.replace(str(root) + "/", "")
         receipt = Receipt(verdict=status, message=message[:2048], **binding, **fields)
+        if receipt.first_lean_error and len(receipt.model_dump_json()) > 16000:
+            # Partial claims are optional on rejection. Keep the actual error.
+            receipt.claims = None
         if len(receipt.model_dump_json()) > 16000:
             raise ValueError("The check report exceeds the receipt size limit.")
         return receipt
