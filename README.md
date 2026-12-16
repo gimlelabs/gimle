@@ -70,6 +70,19 @@ for stopped status, repeat the install command with `--reinstall` using the
 chosen wheel pair, run doctor and restart. Keep the previous pair for rollback.
 Use the foreground commands below to diagnose errors or run extra workers.
 
+### Recover a connection
+
+From v0.1.67 both roles report their worker version while polling. A running
+worker retries network failures and temporary server errors with a delay of
+up to a minute. After sleep, refresh Setup to see its latest contact. Run
+`gimle status` and `gimle doctor` on the worker machine if it stays offline.
+
+A denied key stops the role. Check your account access and API address
+before replacing the key in Setup. For managed login services, stop and
+disable the affected role before enabling it with the replacement key.
+Reapply any project and agent options. Revoke the old key in Setup if it
+is still active. The managed installer updates the login service launcher.
+
 ## Connect a verifier
 
 With both wheels installed as above, install elan and run

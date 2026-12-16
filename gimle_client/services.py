@@ -280,7 +280,9 @@ def manage(args: argparse.Namespace, origin: str) -> int:
                         state = "start"
                     else:
                         state = "stopped"
-                        if os.pread(fd, 1, 0) == b"F" and args.command == "status":
+                        if os.pread(fd, 1, 0) == b"K" and args.command == "status":
+                            state += f" (last run failed, key rejected. For login services, run gimle disable {role}, create a key in Setup, then run gimle enable {role}.)"
+                        elif os.pread(fd, 1, 0) == b"F" and args.command == "status":
                             state += " (last run failed, check credentials and run in the foreground for details)"
                         fcntl.flock(fd, fcntl.LOCK_UN)
             if state == "start":
@@ -321,7 +323,7 @@ def run() -> int:
         return result
     finally:
         if result:
-            os.write(lock, b"F")
+            os.write(lock, b"K" if result == os.EX_NOPERM else b"F")
 
 
 if __name__ == "__main__":
