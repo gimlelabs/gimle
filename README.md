@@ -32,17 +32,22 @@ without contacting Gimle. You only need the tools for your chosen roles.
 
 ### Submit from the CLI
 
-Create an API key in Setup. Run `gimle login`, paste the key at the hidden
-prompt and check the account with `gimle whoami`. Login verifies the key and
-saves it per API address in macOS Keychain or Linux Secret Service.
+Run `gimle login` and enter the code in the Gimle browser window. Choose
+which jobs this computer may run. Leave both options off for submissions only.
+Check your account with `gimle whoami`. The CLI stores the approved credentials
+in macOS Keychain or Linux Secret Service, separately for each server.
+Glitnir can reuse this login in a local VS Code window. For manual setup use
+`gimle login --api-key`. Custom servers use the manual prompt.
 Use `gimle logout` to remove it locally and Setup to revoke it. On a headless
 server supply `GIMLE_API_KEY` through your secret manager instead. An
 environment key takes precedence. Never put keys in shell history or Git.
 
 ### Run in the background
 
-Use the following commands with the matching keys from Setup. Each worker
-asks for its own key and keeps it in memory. An API login is optional.
+Start the roles you approved during sign-in. Each worker receives only
+its own credential. Environment keys take precedence. For a role you left
+off, run `gimle login` again and select all the roles you want, or supply
+a manual key at the prompt. Revoke old credentials in Setup.
 Install the Lean toolchain below for Glitnir and sign in to Codex for Odin.
 
 ```sh

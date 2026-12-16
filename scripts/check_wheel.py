@@ -26,6 +26,7 @@ def main() -> None:
             "__init__",
             "cli",
             "services",
+            "signin",
             "library",
             "worker",
             "odin_runner",

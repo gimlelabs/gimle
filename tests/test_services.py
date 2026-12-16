@@ -191,3 +191,146 @@ def test_cancel_start(monkeypatch, tmp_path):
         services, "child_command", lambda *args: sys.exit("unexpected launch")
     )
     assert invoke(monkeypatch, "start", "odin") == 1
+
+
+def test_device_login(monkeypatch, capsys):
+    """An approved role can start without another key prompt."""
+    entries = {}
+
+    class Vault:
+        get_password = staticmethod(lambda site, name: entries.get((site, name)))
+        set_password = staticmethod(
+            lambda site, name, key: entries.update({(site, name): key})
+        )
+        delete_password = staticmethod(lambda site, name: entries.pop((site, name)))
+
+    origin = "https://api.gimlelabs.com"
+    monkeypatch.setenv("GIMLE_API_URL", origin)
+    monkeypatch.delenv("GIMLE_API_KEY", raising=False)
+    monkeypatch.setattr(services, "vault", lambda: Vault)
+    keys = {"api": "gimle_" + "x" * 43, "odin": "gimle_odin_" + "y" * 43}
+    monkeypatch.setattr(services, "authorize", lambda *args: keys)
+    assert invoke(monkeypatch, "login") == 0
+    assert services.credential(origin) == keys["api"]
+    assert services.credential(origin, role="odin") == keys["odin"]
+    assert services.credential(origin, role="glitnir") is None
+    assert invoke(monkeypatch, "logout") == 0 and not entries
+    assert "gimle_" not in capsys.readouterr().out
+
+
+def test_browser_exchange(monkeypatch, capsys):
+    """The browser sees only a fixed URL, the terminal sees only the code."""
+    from gimle_client import signin
+
+    secret = "S" * 43
+    keys = {"api": "gimle_" + "x" * 43, "glitnir": "gimle_worker_" + "w" * 43}
+    requests = []
+
+    def api(request):
+        requests.append(request)
+        assert request.method == "POST"
+        if request.url.path == "/v1/device":
+            return httpx.Response(
+                200, json={"secret": secret, "code": "AAAA-BBBB-1234"}
+            )
+        assert request.headers["authorization"] == "Bearer " + secret
+        return (
+            httpx.Response(202)
+            if len(requests) == 2
+            else httpx.Response(200, json=keys)
+        )
+
+    browser = []
+    client = httpx.Client
+    monkeypatch.setattr(signin.webbrowser, "open", browser.append)
+    monkeypatch.setattr(
+        signin.httpx,
+        "Client",
+        lambda **kwargs: client(transport=httpx.MockTransport(api), **kwargs),
+    )
+    monkeypatch.setattr(signin.time, "sleep", lambda _: None)
+    assert signin.authorize(signin.PRODUCTION) == keys
+    assert browser == ["https://app.gimlelabs.com/signin?section=connect"]
+    out = capsys.readouterr().out
+    assert "AAAA-BBBB-1234" in out and "gimle_" not in out and secret not in out
+
+
+def test_saved_worker_fallback(monkeypatch):
+    """Missing desktop services must not prevent a manual start."""
+
+    def unavailable():
+        raise RuntimeError("no bus")
+
+    monkeypatch.setattr(services, "vault", unavailable)
+    assert services.saved_worker("https://api.gimlelabs.com", "odin") is None
+
+
+def test_manual_save_failure(monkeypatch):
+    """Do not lose an approved desktop when saving a manual key fails."""
+
+    class Vault:
+        def get_password(self, service, name):
+            return "saved"
+
+        def set_password(self, service, name, key):
+            raise RuntimeError("locked")
+
+        def delete_password(self, service, name):
+            pytest.fail("removed working credential")
+
+    monkeypatch.setattr(services, "vault", Vault)
+    monkeypatch.delenv("GIMLE_API_KEY", raising=False)
+    monkeypatch.setattr(services, "prompt", lambda _: "test")
+    monkeypatch.setattr(cli, "whoami", lambda *_: {"id": "1", "login": "reader"})
+    with pytest.raises(ValueError, match="store unavailable"):
+        services.credential("https://api.gimlelabs.com", "manual")
+
+
+def test_editor_reuses_only_client(monkeypatch, capsys):
+    """Reuse a client login over the local channel without exporting worker keys."""
+    import socket
+
+    origin = "https://api.gimlelabs.com"
+    key = "gimle_" + "a" * 43
+
+    def read(site, action="read", *, role="api"):
+        assert (site, action, role) == (origin, "read", "api")
+        return key
+
+    monkeypatch.setattr(services, "credential", read)
+    monkeypatch.setattr(
+        cli,
+        "whoami",
+        lambda client, value: (
+            {"login": "reader", "id": "1"} if value == key else pytest.fail()
+        ),
+    )
+    reader, writer = socket.socketpair()
+    with reader, writer:
+        monkeypatch.setattr(socket, "socket", lambda fileno: writer)
+        assert services.editor_login(origin) == 0
+        assert reader.recv(512) == (key + "\n").encode()
+    assert "gimle_" not in capsys.readouterr().out
+
+
+def test_background_saved_role(monkeypatch, tmp_path):
+    """Pass only the selected grant to a detached worker."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GIMLE_API_URL", "https://api.gimlelabs.com")
+    monkeypatch.delenv("GIMLE_ODIN_KEY", raising=False)
+    monkeypatch.setenv("GIMLE_WORKER_KEY", "different-role")
+    monkeypatch.setattr(
+        services, "credential", lambda site, role: {"odin": "saved-odin"}[role]
+    )
+    child = tmp_path / "probe.py"
+    child.write_text("""import os,sys
+assert 'GIMLE_WORKER_KEY' not in os.environ
+assert sys.stdin.readline().strip()=='saved-odin'
+os.write(int(sys.argv[1]), b'1')
+""")
+    monkeypatch.setattr(
+        services,
+        "child_command",
+        lambda ready, *args: [sys.executable, str(child), str(ready)],
+    )
+    assert invoke(monkeypatch, "start", "odin") == 0

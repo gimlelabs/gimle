@@ -4,8 +4,10 @@ import argparse
 import fcntl
 import getpass
 import hashlib
+import json
 import os
 import select
+import socket
 import stat
 import subprocess
 import sys
@@ -15,6 +17,8 @@ from typing import Any
 
 import httpx
 from keyring.errors import KeyringError
+
+from .signin import PRODUCTION, SITES, authorize, saved_bundle
 
 ROLES = {"glitnir": "GIMLE_WORKER_KEY", "odin": "GIMLE_ODIN_KEY"}
 
@@ -39,43 +43,96 @@ def prompt(label: str) -> str:
             raise ValueError("Open an interactive terminal to enter the key.") from None
 
 
-def credential(origin: str, action: str = "read") -> str | None:
-    """Validate before replacing an origin-specific API key."""
+def save_device(origin: str, keys: dict[str, str]) -> None:
+    """Save all roles in one entry, replacing any manual login."""
+    service = "Gimle " + origin.rstrip("/")
+    store = vault()
+    store.set_password(service, "device", json.dumps(keys))
+    if store.get_password(service, "api"):
+        store.delete_password(service, "api")
+
+
+def credential(
+    origin: str,
+    action: str = "read",
+    *,
+    role: str = "api",
+    channel: socket.socket | None = None,
+) -> str | None:
+    """Keep the approved roles together, isolated by API origin."""
     from .cli import whoami
 
-    service = "Gimle " + origin.rstrip("/")
-    key = None
-    if action == "login":
-        if os.getenv("GIMLE_API_KEY"):
-            raise ValueError(
-                "Run unset GIMLE_API_KEY before login. Environment keys take precedence."
-            )
+    origin = origin.rstrip("/")
+    service = "Gimle " + origin
+    if action in ("login", "manual") and os.getenv("GIMLE_API_KEY"):
+        raise ValueError(
+            "Run unset GIMLE_API_KEY before login. Environment keys take precedence."
+        )
+    try:
+        store = vault()
+        if action == "logout":
+            for name in ("api", "device"):
+                if store.get_password(service, name):
+                    store.delete_password(service, name)
+            return None
+        if action == "read":
+            saved = store.get_password(service, "device")
+            if saved:
+                return saved_bundle(saved).get(role)
+            return store.get_password(service, "api") if role == "api" else None
+        if action == "login" and origin in SITES:
+            keys = authorize(origin, channel)
+            save_device(origin, keys)
+            return keys["api"]
         key = prompt(f"API key for {origin}: ")
         if not key:
             raise ValueError("Enter an API key from Setup.")
         with httpx.Client(base_url=origin, timeout=10) as client:
             whoami(client, key)
-    try:
-        store = vault()
-        if key:
-            store.set_password(service, "api", key)
-        elif action == "logout":
-            if store.get_password(service, "api"):
-                store.delete_password(service, "api")
-        else:
-            return store.get_password(service, "api")
+        store.set_password(service, "api", key)
+        if store.get_password(service, "device"):
+            store.delete_password(service, "device")
+        return key
     except (ImportError, KeyringError, RuntimeError, OSError) as error:
         raise ValueError(
             f"Credential store unavailable ({type(error).__name__}). Use GIMLE_API_KEY for headless access."
         ) from None
-    return None
+
+
+def editor_login(origin: str) -> int:
+    """Send only the client credential over VS Code's inherited local socket."""
+    if origin.rstrip("/") != PRODUCTION:
+        raise ValueError("VS Code requires the production Gimle server.")
+    with socket.socket(fileno=3) as channel:
+        if channel.family != socket.AF_UNIX or channel.type != socket.SOCK_STREAM:
+            raise ValueError("Expected a local VS Code channel.")
+        key = credential(origin)
+        if key:
+            from .cli import whoami
+
+            with httpx.Client(base_url=origin, timeout=10) as client:
+                try:
+                    whoami(client, key)
+                except httpx.HTTPStatusError as error:
+                    if error.response.status_code != 401:
+                        raise
+                    key = None
+        if not key:
+            key = credential(origin, "login", channel=channel)
+        if not key:
+            raise ValueError("Sign-in failed.")
+        channel.sendall((key + "\n").encode())
+    return 0
 
 
 def add_commands(commands: argparse._SubParsersAction) -> None:
     """Expose management without changing foreground worker commands."""
-    commands.add_parser(
-        "login", help="Verify and save an API key in the OS credential store"
+    login = commands.add_parser("login", help="Sign in with Gimle in your browser")
+    mode = login.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--api-key", action="store_true", help="Paste a client key instead"
     )
+    mode.add_argument("--vscode", action="store_true", help=argparse.SUPPRESS)
     commands.add_parser("logout", help="Remove this API address's saved key")
     commands.add_parser(
         "status", help="List local background workers for this API address"
@@ -110,6 +167,20 @@ def child_command(ready: int, lock: int, role: str, flags: list[str]) -> list[st
     ]
 
 
+def saved_worker(origin: str, role: str) -> str | None:
+    """Let manual workers run even when the OS store is unavailable."""
+    if origin.rstrip("/") not in SITES or role not in ROLES:
+        return None
+    try:
+        return credential(origin, role=role)
+    except ValueError:
+        print(
+            f"Cannot read the saved {role} login. Use a manual key or {ROLES[role]}.",
+            file=sys.stderr,
+        )
+        return None
+
+
 def launch(lock: int, args: argparse.Namespace, origin: str) -> int:
     """Transfer the selected key over stdin and wait for local initialization."""
     flags = [
@@ -120,7 +191,14 @@ def launch(lock: int, args: argparse.Namespace, origin: str) -> int:
     if flags and args.role != "odin":
         raise ValueError("Agent options require start odin.")
     flags.extend("--project=" + entry for entry in args.project)
-    key = os.getenv(ROLES[args.role]) or prompt(f"{args.role} key for {origin}: ")
+    key = os.getenv(ROLES[args.role])
+    if not key and origin.rstrip("/") in SITES:
+        key = saved_worker(origin, args.role)
+        if not key:
+            print(
+                f"To enable {args.role} in the browser run gimle login, or use a manual key."
+            )
+    key = key or prompt(f"{args.role} key for {origin}: ")
     if not key or len(key) > 512 or not key.isascii() or not key.isprintable():
         raise ValueError("Enter a valid key from Setup.")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIMLE_")}
@@ -160,11 +238,16 @@ def launch(lock: int, args: argparse.Namespace, origin: str) -> int:
 def manage(args: argparse.Namespace, origin: str) -> int:
     """Use a lifetime lock and a drain marker instead of signalling stored PIDs."""
     if args.command in ("login", "logout"):
-        credential(origin, args.command)
+        if args.command == "login" and args.vscode:
+            return editor_login(origin)
+        credential(
+            origin,
+            "manual" if args.command == "login" and args.api_key else args.command,
+        )
         print(
-            "API key saved."
+            "Signed in. Run gimle whoami to check the account."
             if args.command == "login"
-            else "Saved key removed. Environment keys and running workers are unchanged."
+            else "Saved credentials removed. Environment keys and running workers are unchanged."
         )
         return 0
     root = Path.home() / ".gimle-workers"
