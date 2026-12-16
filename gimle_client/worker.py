@@ -468,8 +468,12 @@ def client_main(
                 key = getpass.getpass("Gimle worker key: ").strip()
         except (getpass.GetPassWarning, EOFError):
             parser.error("Open a terminal to enter the worker key securely")
+    elif not key:
+        from .services import saved_worker
+
+        key = saved_worker(origin, "glitnir")
     if not key:
-        parser.error("Use --prompt-key or set GIMLE_WORKER_KEY")
+        parser.error("Run gimle login, use --prompt-key or set GIMLE_WORKER_KEY")
 
     try:
         with httpx.Client(

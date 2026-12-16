@@ -936,8 +936,12 @@ def main(
                 key = getpass.getpass("Gimle Odin runner key: ").strip()
         except (getpass.GetPassWarning, EOFError):
             parser.error("Open a terminal to enter the worker key securely")
+    elif not key:
+        from .services import saved_worker
+
+        key = saved_worker(origin, "odin")
     if not key:
-        parser.error("Use --prompt-key or set GIMLE_ODIN_KEY")
+        parser.error("Run gimle login, use --prompt-key or set GIMLE_ODIN_KEY")
     try:
         with httpx.Client(
             base_url=origin,
