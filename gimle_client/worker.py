@@ -39,6 +39,10 @@ def _checker_env() -> dict[str, str]:
         for key in ("HOME", "PATH", "TMPDIR", "LANG", "ELAN_HOME")
         if key in os.environ
     }
+    # Only the headless reader gets the cache location and trust policy.
+    cache_keys = ("GLITNIR_SHARED_CACHE", "GLITNIR_CACHE_SIGNERS")
+    if all(os.path.isabs(os.getenv(key, "")) for key in cache_keys):
+        env.update({key: os.environ[key] for key in cache_keys})
     env.update(ELAN_TOOLCHAIN=TOOLCHAIN, GLITNIR_EXECUTION_BACKEND="local")
     return env
 

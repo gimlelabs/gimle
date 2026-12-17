@@ -88,3 +88,16 @@ def test_import_cache_external_shadow(tmp_path: Path, monkeypatch) -> None:
     assert library._source_imports(root, cache)["Proof.lean"] == {
         ".lake/packages/lib/X.lean"
     }
+
+
+def test_replay_cache_reader_environment(monkeypatch) -> None:
+    """Forward only explicit trust configuration to the isolated headless reader."""
+    monkeypatch.setenv("GLITNIR_SHARED_CACHE", "/srv/imports")
+    monkeypatch.setenv("GLITNIR_CACHE_SIGNERS", "/etc/glitnir/allowed_signers")
+    monkeypatch.setenv("GLITNIR_REPLAY_SIGNING_KEY", "/private/never")
+    env = worker._checker_env()
+    assert env["GLITNIR_SHARED_CACHE"] == "/srv/imports"
+    assert env["GLITNIR_CACHE_SIGNERS"] == "/etc/glitnir/allowed_signers"
+    assert "GLITNIR_REPLAY_SIGNING_KEY" not in env
+    monkeypatch.setenv("GLITNIR_CACHE_SIGNERS", "./from-project")
+    assert "GLITNIR_SHARED_CACHE" not in worker._checker_env()
