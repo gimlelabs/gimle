@@ -25,6 +25,7 @@ def main() -> None:
         for name in (
             "__init__",
             "cli",
+            "investigation_cli",
             "services",
             "signin",
             "library",

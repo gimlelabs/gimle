@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 import httpx
 
-from . import services
+from . import investigation_cli, services
 from .library import export_library, watch_library
 from .protocol import TOOLCHAIN, manifest_digest, prepared_project
 
@@ -120,6 +120,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="gimle")
     commands = parser.add_subparsers(dest="command", required=True)
     services.add_commands(commands)
+    investigation_cli.add_commands(commands)
     commands.add_parser("whoami")
     commands.add_parser(
         "doctor", help="List local prerequisites without contacting Gimle"
@@ -467,6 +468,12 @@ def main() -> int:
         with httpx.Client(base_url=origin, timeout=10) as client:
             if args.command == "whoami":
                 result = whoami(client, key)
+            elif args.command == "investigation":
+                try:
+                    result = investigation_cli.run(client, key, args)
+                except (TypeError, ValueError) as error:
+                    print(error, file=sys.stderr)
+                    return 2
             elif args.command == "odin":
                 headers = {"Authorization": "Bearer " + key}
                 if args.operation in {"projects", "note", "memory"}:
