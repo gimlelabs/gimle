@@ -23,6 +23,7 @@ from uuid import UUID
 import httpx
 
 from .cli import api_origin
+from .polling import TRANSIENT, poll, worker_headers
 from .protocol import project_offers, project_roots
 from .worker import project_source
 
@@ -652,7 +653,7 @@ def _post(
                     **({"X-Gimle-Proof-Switch": "1"} if switching else {}),
                 },
             )
-            if not retry or response.status_code not in {429, 500, 502, 503, 504}:
+            if not retry or response.status_code not in TRANSIENT:
                 return response.raise_for_status().json()
         except httpx.TransportError:
             if not retry:
@@ -677,6 +678,7 @@ def run_once(
     client: httpx.Client,
     agents: dict[str, tuple[str, ...]],
     *,
+    lease: str | None = None,
     use_codex: bool = False,
     projects: dict[str, Path] | None = None,
     research: bool = False,
@@ -687,7 +689,7 @@ def run_once(
     """Claim a run and request proofs concurrently from the advertised agents."""
     switching = bool(claude_proofs and use_codex and "Codex" in agents)
     deadline = time.monotonic() + 390
-    lease = secrets.token_urlsafe(32)
+    lease = lease or secrets.token_urlsafe(32)
     job = _post(
         client,
         "/v1/odin/runner/claim",
@@ -945,7 +947,7 @@ def main(
     try:
         with httpx.Client(
             base_url=origin,
-            headers={"Authorization": "Bearer " + key},
+            headers=worker_headers(key),
             timeout=15,
         ) as client:
             print(
@@ -954,37 +956,26 @@ def main(
             )
             if ready:
                 ready()
-            while not stopping or not stopping():
-                try:
-                    worked = run_once(
-                        client,
-                        agents,
-                        use_codex=args.codex,
-                        projects=projects,
-                        research=args.research,
-                        auto_plan=args.auto_plan,
-                        claude_command=claude_command + ("--output-format", "text")
-                        if args.claude_research
-                        else None,
-                        claude_proofs=claude_command + PROOF_FORMAT
-                        if args.claude_proofs
-                        else None,
-                    )
-                except httpx.HTTPStatusError as error:
-                    if error.response.status_code not in {409, 429}:
-                        raise
-                    print(
-                        f"Odin could not complete its run (HTTP {error.response.status_code}).",
-                        file=sys.stderr,
-                    )
-                    if args.once:
-                        return 1
-                    worked = False
-                if args.once:
-                    return 0
-                if not worked:
-                    time.sleep(3)
-            return 0
+
+            def attempt(lease: str) -> bool:
+                """Poll once with the configured local tools."""
+                return run_once(
+                    client,
+                    agents,
+                    use_codex=args.codex,
+                    lease=lease,
+                    projects=projects,
+                    research=args.research,
+                    auto_plan=args.auto_plan,
+                    claude_command=claude_command + ("--output-format", "text")
+                    if args.claude_research
+                    else None,
+                    claude_proofs=claude_command + PROOF_FORMAT
+                    if args.claude_proofs
+                    else None,
+                )
+
+            return poll("Odin", attempt, once=args.once, stopping=stopping)
     except KeyboardInterrupt:
         return 130
     except (httpx.HTTPError, ValueError) as error:

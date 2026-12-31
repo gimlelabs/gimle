@@ -31,3 +31,11 @@ Use Glitnir 1.4.1 for the paired worker bundle. Deploy receipt support on the
 target API before connecting the new worker. Older APIs reject the optional
 `first_lean_error` field. When rolling back, switch workers first and drain
 their leases before restoring the older API.
+
+## Personal worker recovery in 0.1.67
+
+Deploy version-aware Setup and the managed launcher first. Test legacy
+workers with no version header. With the new pair, interrupt an active
+check and a Prover run on a local queue, simulate a lost claim response,
+and verify that a denied key stops retries. Test managed reinstall before
+upgrading users who have an earlier login service.

@@ -32,6 +32,7 @@ def main() -> None:
             "worker",
             "odin_runner",
             "planning",
+            "polling",
             "protocol",
             "publication",
             "report",

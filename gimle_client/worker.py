@@ -18,6 +18,7 @@ from pathlib import Path
 
 import httpx
 
+from .polling import TRANSIENT, poll, worker_headers
 from .protocol import (
     HEADLESS,
     TARGET,
@@ -326,9 +327,14 @@ def evaluate_headless(
         return Receipt(verdict="unavailable", message=message[:2048], **binding)
 
 
-def run_once(client: httpx.Client, projects: dict[str, Path] | None = None) -> bool:
+def run_once(
+    client: httpx.Client,
+    projects: dict[str, Path] | None = None,
+    *,
+    lease: str | None = None,
+) -> bool:
     """Claim one request and deliver its result, retrying the same completion."""
-    lease = secrets.token_urlsafe(32)
+    lease = lease or secrets.token_urlsafe(32)
     for attempt in range(3):
         try:
             response = client.post(
@@ -339,6 +345,9 @@ def run_once(client: httpx.Client, projects: dict[str, Path] | None = None) -> b
                     "projects": project_offers(projects),
                 },
             )
+            if response.status_code in TRANSIENT and attempt < 2:
+                time.sleep(attempt + 1)
+                continue
             break
         except httpx.TransportError:
             if attempt == 2:
@@ -361,6 +370,9 @@ def run_once(client: httpx.Client, projects: dict[str, Path] | None = None) -> b
             response = client.post(
                 f"/v1/glitnir/worker/{job['id']}/complete", json=body
             )
+            if response.status_code in TRANSIENT and attempt < 2:
+                time.sleep(attempt + 1)
+                continue
             if response.status_code in (404, 409):
                 try:
                     error = response.json()
@@ -478,7 +490,7 @@ def client_main(
     try:
         with httpx.Client(
             base_url=origin,
-            headers={"Authorization": "Bearer " + key},
+            headers=worker_headers(key),
             timeout=15,
         ) as client:
             print(
@@ -487,13 +499,12 @@ def client_main(
             )
             if ready:
                 ready()
-            while not stopping or not stopping():
-                worked = run_once(client, projects)
-                if args.once:
-                    return 0
-                if not worked:
-                    time.sleep(2)
-            return 0
+
+            def attempt(lease: str) -> bool:
+                """Poll once with the configured local tools."""
+                return run_once(client, projects, lease=lease)
+
+            return poll("Glitnir", attempt, once=args.once, stopping=stopping)
     except KeyboardInterrupt:
         return 130
     except (httpx.HTTPError, ValueError) as error:
