@@ -42,6 +42,70 @@ Use `gimle logout` to remove it locally and Setup to revoke it. On a headless
 server supply `GIMLE_API_KEY` through your secret manager instead. An
 environment key takes precedence. Never put keys in shell history or Git.
 
+### Investigation preview
+
+A matching local or staging Gimle API supports `gimle investigation`. Choose
+that API with `GIMLE_API_URL` and use credentials for the same workspace.
+These commands use HTTP directly. The preview is disabled in production.
+
+Run this tank replay with Bash and jq. The flow reading of 11.7 L/min is
+simulated and applies to this example only. Inspect the requested reading
+before entering a value.
+
+```bash
+dataset=$(gimle investigation register --example tank | jq -er .dataset_id)
+discovery=$(gimle investigation discover "$dataset" | jq -er .discovery_id)
+case_id=$(gimle investigation create --discovery-id "$discovery" --example tank | jq -er .investigation_id)
+gimle investigation verify "$case_id"
+design=$(gimle investigation design "$case_id" --max-queries 1 | jq -er .design_id)
+gimle investigation evidence "$design"
+session=$(gimle investigation start "$design" | jq -er .session_id)
+gimle investigation get "$case_id" --session-id "$session"
+gimle investigation observe "$session" --expected-revision 0 --query-id flow_150 --unit Lpm --value 11.7
+gimle investigation verify "$case_id" --session-id "$session"
+```
+
+Discovery ranks saved alternatives. The plan applies to eight recorded fits.
+The final reading rules out all eight. Under the separate physical assumptions,
+the last check returns a flow interval of 10.3 to 13.1 L/min at 160 L.
+Use `get` to resume work started through the API or MCP. Each write prints a
+request UUID on stderr. Supply it with `--request-id` for an exact retry.
+
+For precomputed simulator outputs, skip discovery with
+`gimle investigation create --archive archive.json --claim claim.json`.
+A small example of each file follows.
+
+```json
+{
+  "name": "example-1",
+  "output_unit": "Lpm",
+  "queries": [{"id": "probe", "slot": 1, "unit": "Lpm", "error": "0.1"}],
+  "rows": [
+    {"id": "A", "output": "9", "centers": {"probe": "1"}},
+    {"id": "B", "output": "10", "centers": {"probe": "2"}}
+  ]
+}
+```
+
+```json
+{"property": "output_below", "target": "10"}
+```
+
+The check compares each supplied output strictly against the target in the
+declared unit. It covers only the supplied rows and assumes independent
+absolute error bounds. Use at most 12 rows and six time-ordered probes.
+Use decimal strings without exponent notation or trailing fractional zeros.
+
+For a supported simulation study, request a fresh computation and a conditional
+Lean proof. Include `--session-id` only for a compatible completed observation.
+Poll with the returned run ID. Inspect the numerical premises and the
+specific Lean theorems before interpreting the decision.
+
+```bash
+run_id=$(gimle investigation prove "$case_id" | jq -er .run_id)
+gimle investigation proof "$case_id" "$run_id"
+```
+
 ### Run in the background
 
 Start the roles you approved during sign-in. Each worker receives only
@@ -69,6 +133,19 @@ and exit. After a reboot, start them again. To upgrade or roll back, wait
 for stopped status, repeat the install command with `--reinstall` using the
 chosen wheel pair, run doctor and restart. Keep the previous pair for rollback.
 Use the foreground commands below to diagnose errors or run extra workers.
+
+### Recover a connection
+
+From v0.1.67 both roles report their worker version while polling. A running
+worker retries network failures and temporary server errors with a delay of
+up to a minute. After sleep, refresh Setup to see its latest contact. Run
+`gimle status` and `gimle doctor` on the worker machine if it stays offline.
+
+A denied key stops the role. Check your account access and API address
+before replacing the key in Setup. For managed login services, stop and
+disable the affected role before enabling it with the replacement key.
+Reapply any project and agent options. Revoke the old key in Setup if it
+is still active. The managed installer updates the login service launcher.
 
 ## Connect a verifier
 
