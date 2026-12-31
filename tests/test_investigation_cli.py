@@ -1,4 +1,4 @@
-"""Check the nine CLI commands as HTTP translations, without a scientific backend."""
+"""Check the investigation CLI commands as HTTP translations, without a scientific backend."""
 
 import json
 import shlex
@@ -15,7 +15,7 @@ from gimle_client import cli
 def test_investigation_commands(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    """Preserve values, exact paths, authorization and retries on all nine operations."""
+    """Preserve values, exact paths, authorization and retries on all investigation operations."""
     key = "test-key"
     monkeypatch.setenv("GIMLE_API_KEY", key)
     monkeypatch.setenv("GIMLE_API_URL", "https://api.example.test")
@@ -44,6 +44,13 @@ def test_investigation_commands(
     claim.write_text('{"property":"output_below","target":"10"}')
     for args, path, fields, write in [
         ("register --example tank", "datasets", {"example": "tank"}, True),
+        (
+            f"prove {ref} --session-id {session}",
+            f"investigations/{ref}/proofs",
+            {"session_id": session},
+            True,
+        ),
+        (f"proof {ref} {session}", f"investigations/{ref}/proofs/{session}", {}, False),
         (f"discover {ref}", "discover", {"dataset_id": ref}, True),
         (
             f"create --discovery-id {ref} --example tank",

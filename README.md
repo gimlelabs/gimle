@@ -96,6 +96,16 @@ declared unit. It covers only the supplied rows and assumes independent
 absolute error bounds. Use at most 12 rows and six time-ordered probes.
 Use decimal strings without exponent notation or trailing fractional zeros.
 
+For a supported simulation study, request a fresh computation and a conditional
+Lean proof. Include `--session-id` only for a compatible completed observation.
+Poll with the returned run ID. Inspect the numerical premises and the
+specific Lean theorems before interpreting the decision.
+
+```bash
+run_id=$(gimle investigation prove "$case_id" | jq -er .run_id)
+gimle investigation proof "$case_id" "$run_id"
+```
+
 ### Run in the background
 
 Start the roles you approved during sign-in. Each worker receives only

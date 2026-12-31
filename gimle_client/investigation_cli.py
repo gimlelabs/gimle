@@ -1,4 +1,4 @@
-"""HTTP client for the nine investigation operations."""
+"""HTTP client for the investigation operations."""
 
 import argparse
 import json
@@ -31,7 +31,13 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
     question.add_argument("--claim", type=Path, metavar="JSON")
     verify = actions.add_parser("verify", help="Check the original or updated claim")
     get = actions.add_parser("get", help="Read an investigation and optional session")
-    for action in (verify, get):
+    prove = actions.add_parser(
+        "prove", help="Recompute a supported study and check a conditional Lean proof"
+    )
+    proof = actions.add_parser("proof", help="Read a proof run and its checked source")
+    proof.add_argument("investigation_id", type=UUID)
+    proof.add_argument("run_id", type=UUID)
+    for action in (verify, get, prove):
         action.add_argument("investigation_id", type=UUID)
         action.add_argument("--session-id", type=UUID)
     design = actions.add_parser("design", help="Find a bounded measurement plan")
@@ -51,7 +57,7 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
     observe.add_argument(
         "--value", required=True, help="Decimal text in the requested unit"
     )
-    for write in (register, discover, create, design, start, observe):
+    for write in (register, discover, create, design, start, observe, prove):
         write.add_argument(
             "--request-id", type=UUID, help="Reuse this UUID for an exact retry"
         )
@@ -87,17 +93,19 @@ def run(client: httpx.Client, key: str, args: argparse.Namespace) -> dict:
         "start": "/v1/experiments/designs/{design_id}/sessions",
         "observe": "/v1/experiments/sessions/{session_id}/observe",
         "get": "/v1/investigations/{investigation_id}",
+        "prove": "/v1/investigations/{investigation_id}/proofs",
+        "proof": "/v1/investigations/{investigation_id}/proofs/{run_id}",
     }
     template = paths[args.operation]
     path = template.format(**fields)
     headers = {"Authorization": "Bearer " + key}
-    for name in ("design_id", "session_id", "investigation_id"):
+    for name in ("design_id", "session_id", "investigation_id", "run_id"):
         if "{" + name + "}" in template:
             del fields[name]
     if hasattr(args, "request_id"):
         fields["request_id"] = str(args.request_id or uuid4())
         print(f"Request ID: {fields['request_id']}", file=sys.stderr)
-    if args.operation in ("get", "evidence"):
+    if args.operation in ("get", "evidence", "proof"):
         response = client.get(path, headers=headers, params=fields, timeout=60)
     else:
         response = client.post(path, headers=headers, json=fields, timeout=60)
