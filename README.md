@@ -827,3 +827,21 @@ source path and module inventory, invalidating edges on additions, removals
 or Lake configuration changes. Untracked symlinks disable reuse. The watcher
 still asks Glitnir to check the library and its dependents. Restart the
 watch after editing external packages outside the watched tree.
+
+## Shared imports for Glitnir workers
+
+Use a Glitnir backend that includes `glitnir.lean.shared_build`. Follow the
+backend README to prepare a trusted project on each machine and provision
+a signed import receipt. Start the worker with a read-only cache mount and
+its own local OpenSSH allowed_signers file.
+
+```sh
+export GLITNIR_SHARED_CACHE=/mnt/team/glitnir
+export GLITNIR_CACHE_SIGNERS=/etc/glitnir/cache.allowed
+gimle-worker run --prompt-key --project example=/work/project
+```
+
+Only these two absolute cache paths pass to the headless checker. The worker
+does not forward a signing key. Odin candidates for the same project use
+the same checking path. Each candidate is still checked individually.
+Leave the variables unset to keep checking with the local cache only.
