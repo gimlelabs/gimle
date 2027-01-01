@@ -40,7 +40,8 @@ def test_file_infrastructure(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "first_lean_error" not in receipt.model_dump(exclude_none=True)
 
 
-def test_pilot_version(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("version", ["1.0.0", "1.4.1", "3.1.0"])
+def test_pilot_version(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
     """The legacy pilot keeps its exact target and identifies the bundled checker."""
     source = worker.TARGET + "by rfl\n"
     report = {
@@ -56,13 +57,27 @@ def test_pilot_version(monkeypatch: pytest.MonkeyPatch) -> None:
             }
         ],
     }
-    monkeypatch.setattr(worker.metadata, "version", lambda _: "1.4.1")
+    monkeypatch.setattr(worker.metadata, "version", lambda _: version)
     monkeypatch.setattr(worker, "_headless", lambda *_: {"result": report})
     receipt = worker.evaluate(source)
     assert receipt.verdict == "checked"
-    assert receipt.checker == "glitnir-1.4.1"
-    monkeypatch.setattr(worker.metadata, "version", lambda _: "1.4.2")
+    assert receipt.checker == f"glitnir-{version}"
+    report["theorems"][0]["type"] = "True"
+    assert worker.evaluate(source).verdict != "checked"
+    report["source_sha256"] = "b" * 64
     assert worker.evaluate(source).verdict == "unavailable"
+
+
+@pytest.mark.parametrize("version", ["1.4.2", "3.1.1"])
+def test_unknown_checker_stops_before_execution(
+    monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    """Never start an unqualified checker on a legacy job."""
+    monkeypatch.setattr(worker.metadata, "version", lambda _: version)
+    monkeypatch.setattr(
+        worker, "_headless", lambda *_: pytest.fail("unexpected checker")
+    )
+    assert worker.evaluate(worker.TARGET + "by rfl\n").verdict == "unavailable"
 
 
 def test_large_partial_keeps_error(monkeypatch: pytest.MonkeyPatch) -> None:

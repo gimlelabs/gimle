@@ -21,6 +21,7 @@ import httpx
 from .polling import TRANSIENT, poll, worker_headers
 from .protocol import (
     HEADLESS,
+    LEGACY_CHECKERS,
     TARGET,
     TOOLCHAIN,
     LeanDiagnostic,
@@ -121,9 +122,9 @@ def evaluate(source: str) -> Receipt:
             "The candidate must preserve the published addingZero declaration prefix.",
         )
     try:
-        version = metadata.version("glitnir")
-        if version not in {"1.0.0", "1.4.1"}:
-            return outcome("unavailable", "The pilot requires Glitnir 1.0.0 or 1.4.1.")
+        checker = f"glitnir-{metadata.version('glitnir')}"
+        if checker not in LEGACY_CHECKERS:
+            return outcome("unavailable", "Unsupported Glitnir version for the pilot.")
         report = _headless(source)["result"]
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         return outcome("unavailable", str(error))
@@ -137,7 +138,7 @@ def evaluate(source: str) -> Receipt:
         return outcome(
             "rejected",
             report["message"],
-            checker=f"glitnir-{version}",
+            checker=checker,
             first_lean_error=report.get("first_lean_error"),
         )
     claims = report.get("theorems") or []
@@ -158,7 +159,7 @@ def evaluate(source: str) -> Receipt:
     fields = {
         "theorem": claim.get("name"),
         "axioms": axioms,
-        "checker": f"glitnir-{version}",
+        "checker": checker,
         "toolchain": TOOLCHAIN,
         "environment_sha256": environment,
     }

@@ -3,13 +3,15 @@
 import hashlib
 import re
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
 TARGET = "theorem addingZero (n : Nat) : n + 0 = n := "
 TOOLCHAIN = "leanprover/lean4:v4.36.0"
 HEADLESS = "glitnir.headless/v1"
+LegacyChecker = Literal["glitnir-1.0.0", "glitnir-1.4.1", "glitnir-3.1.0"]
+LEGACY_CHECKERS = get_args(LegacyChecker)
 
 
 PROJECT_NAME = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$"
@@ -97,9 +99,7 @@ class Receipt(BaseModel):
     theorem: str | None = Field(default=None, max_length=128)
     axioms: list[str] | None = Field(default=None, max_length=64)
     toolchain: Literal["leanprover/lean4:v4.36.0"] | None = None
-    checker: Literal["glitnir-1.0.0", "glitnir-1.4.1", "glitnir.headless/v1"] | None = (
-        None
-    )
+    checker: LegacyChecker | Literal["glitnir.headless/v1"] | None = None
     check_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     proposition_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     claims: dict[str, Literal["checked", "admitted", "assumptions"]] | None = None

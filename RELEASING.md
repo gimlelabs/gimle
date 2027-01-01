@@ -39,3 +39,15 @@ workers with no version header. With the new pair, interrupt an active
 check and a Prover run on a local queue, simulate a lost claim response,
 and verify that a denied key stops retries. Test managed reinstall before
 upgrading users who have an earlier login service.
+
+## Shared imports in 0.1.68
+
+Qualify the client with Glitnir 3.1.0 and deploy support for its legacy
+addingZero receipts before updating the download. The file and candidate
+protocol remains glitnir.headless/v1. Check both good and bad proofs using
+the installed wheels. With separate publisher and reader homes, verify that
+the reader accepts signed imports and replays its own declaration. Change
+a dependency and check that stale output cannot be reused.
+
+Keep 0.1.67 paired with Glitnir 1.4.1 for rollback. Revert both components
+and drain work before rolling back the API.
