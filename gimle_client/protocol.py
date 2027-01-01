@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 TARGET = "theorem addingZero (n : Nat) : n + 0 = n := "
 TOOLCHAIN = "leanprover/lean4:v4.36.0"
 HEADLESS = "glitnir.headless/v1"
-LegacyChecker = Literal["glitnir-1.0.0", "glitnir-1.4.1", "glitnir-3.1.0"]
+LegacyChecker = Literal["glitnir-1.0.0", "glitnir-1.4.1", "glitnir-3.1.1"]
 LEGACY_CHECKERS = get_args(LegacyChecker)
 
 

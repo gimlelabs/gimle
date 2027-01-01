@@ -40,7 +40,7 @@ def test_file_infrastructure(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "first_lean_error" not in receipt.model_dump(exclude_none=True)
 
 
-@pytest.mark.parametrize("version", ["1.0.0", "1.4.1", "3.1.0"])
+@pytest.mark.parametrize("version", ["1.0.0", "1.4.1", "3.1.1"])
 def test_pilot_version(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
     """The legacy pilot keeps its exact target and identifies the bundled checker."""
     source = worker.TARGET + "by rfl\n"
@@ -68,7 +68,7 @@ def test_pilot_version(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
     assert worker.evaluate(source).verdict == "unavailable"
 
 
-@pytest.mark.parametrize("version", ["1.4.2", "3.1.1"])
+@pytest.mark.parametrize("version", ["1.4.2", "3.1.2"])
 def test_unknown_checker_stops_before_execution(
     monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:

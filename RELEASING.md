@@ -42,7 +42,7 @@ upgrading users who have an earlier login service.
 
 ## Shared imports in 0.1.68
 
-Qualify the client with Glitnir 3.1.0 and deploy support for its legacy
+Qualify the client with Glitnir 3.1.1 and deploy support for its legacy
 addingZero receipts before updating the download. The file and candidate
 protocol remains glitnir.headless/v1. Check both good and bad proofs using
 the installed wheels. With separate publisher and reader homes, verify that
